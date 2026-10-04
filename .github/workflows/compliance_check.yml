@@ -40,8 +40,8 @@ jobs:
       run: |
         cargo xtask compliance version "$LATEST_TAG" --branch main --report-path "compliance-report-${GITHUB_REF_NAME}.md"
       env:
-        GITHUB_APP_ID: ${{ secrets.ZED_ZIPPY_APP_ID }}
-        GITHUB_APP_KEY: ${{ secrets.ZED_ZIPPY_APP_PRIVATE_KEY }}
+        GITHUB_APP_ID: ${{ secrets.CODOXA_ZIPPY_APP_ID }}
+        GITHUB_APP_KEY: ${{ secrets.CODOXA_ZIPPY_APP_PRIVATE_KEY }}
         LATEST_TAG: ${{ steps.determine-version.outputs.tag }}
       continue-on-error: true
     - name: run_bundling::upload_artifact

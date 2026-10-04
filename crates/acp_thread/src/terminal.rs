@@ -91,7 +91,7 @@ pub enum SandboxNetworkAccess {
 pub enum LinuxWslSandboxError {
     /// No usable `bwrap` binary was found on `PATH`.
     BwrapNotFound,
-    /// The only `bwrap` found is setuid-root, which Zed refuses to run.
+    /// The only `bwrap` found is setuid-root, which Codoxa refuses to run.
     SetuidRejected,
     /// `bwrap` is present but couldn't set up the sandbox (typically because
     /// unprivileged user namespaces are disabled).
@@ -122,7 +122,7 @@ impl LinuxWslSandboxError {
                     .to_string()
             }
             LinuxWslSandboxError::SetuidRejected => {
-                "The only `bwrap` available is setuid-root, which Zed refuses to run. Install \
+                "The only `bwrap` available is setuid-root, which Codoxa refuses to run. Install \
                  a non-setuid Bubblewrap to let the agent sandbox terminal commands."
                     .to_string()
             }
@@ -986,7 +986,7 @@ mod linux_tests {
 
     /// Regression test for the bug where enforcement-policy construction
     /// *created* missing write grants — famously turning a granted
-    /// `~/.config/zed/AGENTS.md` file path into a directory. A grant whose
+    /// `~/.config/codoxa/AGENTS.md` file path into a directory. A grant whose
     /// target no longer exists must fail policy construction with an error
     /// naming it, and nothing may be created — a required safety grant that
     /// can't be honored must stop the command, not silently shrink its access.

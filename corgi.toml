@@ -1,6 +1,6 @@
 corgi_version = "0.1.43"
 
-# corgi build configuration for Zed.
+# corgi build configuration for Codoxa.
 # Corgi source and documentation: https://github.com/ConradIrwin/corgi
 #
 # corgi runs build.rs scripts and proc-macros in a sandbox with no network,
@@ -43,11 +43,11 @@ env = "LK_CUSTOM_WEBRTC"
 packages = ["webrtc-sys"]
 
 # Plan-time probe: the git SHA is read here (outside the sandbox) and frozen
-# into the keyed value. zed/build.rs prefers $ZED_COMMIT_SHA over running git,
+# into the keyed value. zed/build.rs prefers $CODOXA_COMMIT_SHA over running git,
 # which the sandbox blocks. Release-only; dev builds embed no SHA (the source
 # reads it via option_env!). cli/remote_server build.rs run git directly rather
 # than reading this var, so they are not listed here.
-[env.ZED_COMMIT_SHA]
+[env.CODOXA_COMMIT_SHA]
 command = "git rev-parse HEAD"
 packages = ["zed"]
 profiles = ["release"]
@@ -89,7 +89,7 @@ prompt_store = ["../git_ui/src/commit_message_prompt.txt"]
 release_channel = ["../zed/RELEASE_CHANNEL"]
 cli = ["../../script/uninstall.sh"]
 remote_server = ["../zed/Cargo.toml"]
-# `../zed/Cargo.toml`: build.rs reads it for ZED_PKG_VERSION. `../grammars/src`
+# `../zed/Cargo.toml`: build.rs reads it for CODOXA_PKG_VERSION. `../grammars/src`
 # and `src/prompts` are embedded in release builds; dev builds read them at
 # runtime via fs_embed.
 edit_prediction_cli = ["../zed/Cargo.toml", "../grammars/src/**", "src/prompts/**"]

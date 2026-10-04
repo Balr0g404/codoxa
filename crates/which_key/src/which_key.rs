@@ -1,4 +1,4 @@
-//! Which-key support for Zed.
+//! Which-key support for Codoxa.
 
 mod pending_bindings;
 mod pending_keystrokes_indicator;

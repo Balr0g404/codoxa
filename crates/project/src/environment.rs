@@ -66,7 +66,7 @@ impl ProjectEnvironment {
         }
     }
 
-    /// Returns the inherited CLI environment, if this project was opened from the Zed CLI.
+    /// Returns the inherited CLI environment, if this project was opened from the Codoxa CLI.
     pub(crate) fn get_cli_environment(&self) -> Option<HashMap<String, String>> {
         if cfg!(any(test, feature = "test-support")) {
             return Some(HashMap::default());
@@ -294,7 +294,7 @@ fn set_origin_marker(env: &mut HashMap<String, String>, origin: EnvironmentOrigi
     env.insert(ZED_ENVIRONMENT_ORIGIN_MARKER.to_string(), origin.into());
 }
 
-const ZED_ENVIRONMENT_ORIGIN_MARKER: &str = "ZED_ENVIRONMENT";
+const ZED_ENVIRONMENT_ORIGIN_MARKER: &str = "CODOXA_ENVIRONMENT";
 
 enum EnvironmentOrigin {
     Cli,

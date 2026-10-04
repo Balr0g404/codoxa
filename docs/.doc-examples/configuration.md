@@ -14,20 +14,20 @@
 
 ---
 
-title: Configuring Zed - Settings and Preferences
-description: Configure Zed with the Settings Editor, JSON files, and project-specific overrides. Covers all settings options.
+title: Configuring Codoxa - Settings and Preferences
+description: Configure Codoxa with the Settings Editor, JSON files, and project-specific overrides. Covers all settings options.
 
 ---
 
-# Configuring Zed
+# Configuring Codoxa
 
-This guide explains how Zed's settings system works, including the Settings Editor, JSON configuration files, and project-specific settings.
+This guide explains how Codoxa's settings system works, including the Settings Editor, JSON configuration files, and project-specific settings.
 
 For visual customization (themes, fonts, icons), see [Appearance](./appearance.md).
 
 ## Settings Editor {#settings-editor}
 
-The **Settings Editor** ({#kb zed::OpenSettings}) is the primary way to configure Zed. It provides a searchable interface where you can browse available settings, see their current values, and make changes.
+The **Settings Editor** ({#kb zed::OpenSettings}) is the primary way to configure Codoxa. It provides a searchable interface where you can browse available settings, see their current values, and make changes.
 
 To open it:
 
@@ -46,9 +46,9 @@ Your user settings apply globally across all projects. Open the file with {#kb z
 
 The file is located at:
 
-- macOS: `~/.config/zed/settings.json`
-- Linux: `~/.config/zed/settings.json` (or `$XDG_CONFIG_HOME/zed/settings.json`)
-- Windows: `%APPDATA%\Zed\settings.json`
+- macOS: `~/.config/codoxa/settings.json`
+- Linux: `~/.config/codoxa/settings.json` (or `$XDG_CONFIG_HOME/codoxa/settings.json`)
+- Windows: `%APPDATA%\Codoxa\settings.json`
 
 The syntax is JSON with support for `//` comments.
 
@@ -58,12 +58,12 @@ To see all available settings with their default values, run {#action zed::OpenD
 
 ### Project Settings {#project-settings}
 
-Override user settings for a specific project by creating a `.zed/settings.json` file in your project root. Run {#action zed::OpenProjectSettings} to create this file.
+Override user settings for a specific project by creating a `.codoxa/settings.json` file in your project root. Run {#action zed::OpenProjectSettings} to create this file.
 
 Project settings take precedence over user settings for that project only.
 
 ```json [settings]
-// .zed/settings.json
+// .codoxa/settings.json
 {
   "tab_size": 2,
   "formatter": "prettier",
@@ -79,7 +79,7 @@ You can also add settings files in subdirectories for more granular control.
 
 Settings are applied in layers:
 
-1. **Default settings** — Zed's built-in defaults
+1. **Default settings** — Codoxa's built-in defaults
 2. **User settings** — Your global preferences
 3. **Project settings** — Project-specific overrides
 
@@ -113,12 +113,12 @@ Changes made in the Settings Editor apply across all channels.
 
 ## Settings Deep Links {#deep-links}
 
-Zed supports deep links that open specific settings directly:
+Codoxa supports deep links that open specific settings directly:
 
 ```
-zed://settings/theme
-zed://settings/vim_mode
-zed://settings/buffer_font_size
+codoxa://settings/theme
+codoxa://settings/vim_mode
+codoxa://settings/buffer_font_size
 ```
 
 These are useful for sharing configuration tips or linking from documentation.

@@ -100,7 +100,7 @@ impl FeatureFlagStore {
     ///
     /// Overrides are a staff-only affordance, so non-staff users in release
     /// builds can't flip flags through `settings.json` or the settings UI.
-    /// Debug builds are always treated as staff, and `ZED_DISABLE_STAFF`
+    /// Debug builds are always treated as staff, and `CODOXA_DISABLE_STAFF`
     /// forces the user to be treated as non-staff for testing.
     pub fn overrides_enabled(&self) -> bool {
         (cfg!(debug_assertions) || self.staff) && !*ZED_DISABLE_STAFF

@@ -509,14 +509,14 @@ impl Vim {
             // below could be done.
             //
             // ```
-            // (< name:ˇ'Zed' >)
+            // (< name:ˇ'Codoxa' >)
             // <[ name:ˇ'DeltaDB' ]>
             // ```
             //
             // After using `csb{`:
             //
             // ```
-            // (ˇ{ name:'Zed' })
+            // (ˇ{ name:'Codoxa' })
             // <ˇ{ name:'DeltaDB' }>
             // ```
             if let Some(selection) = selections.first() {
@@ -1353,13 +1353,13 @@ mod test {
         cx.simulate_keystrokes("c s b [");
         cx.assert_state(indoc! {"ˇ[ bracketed ]"}, Mode::Normal);
 
-        cx.set_state(indoc! {"(< name: ˇ'Zed' >)"}, Mode::Normal);
+        cx.set_state(indoc! {"(< name: ˇ'Codoxa' >)"}, Mode::Normal);
         cx.simulate_keystrokes("c s b }");
-        cx.assert_state(indoc! {"(ˇ{ name: 'Zed' })"}, Mode::Normal);
+        cx.assert_state(indoc! {"(ˇ{ name: 'Codoxa' })"}, Mode::Normal);
 
         cx.set_state(
             indoc! {"
-            (< name: ˇ'Zed' >)
+            (< name: ˇ'Codoxa' >)
             (< nˇame: 'DeltaDB' >)
         "},
             Mode::Normal,
@@ -1367,7 +1367,7 @@ mod test {
         cx.simulate_keystrokes("c s b {");
         cx.set_state(
             indoc! {"
-            (ˇ{ name: 'Zed' })
+            (ˇ{ name: 'Codoxa' })
             (ˇ{ name: 'DeltaDB' })
         "},
             Mode::Normal,
@@ -1405,7 +1405,7 @@ mod test {
 
         cx.set_state(indoc! {"(<ˇZed>)"}, Mode::Normal);
         cx.simulate_keystrokes("c s b )");
-        cx.assert_state(indoc! {"(ˇ(Zed))"}, Mode::Normal);
+        cx.assert_state(indoc! {"(ˇ(Codoxa))"}, Mode::Normal);
 
         cx.set_state(
             indoc! {"
@@ -1417,7 +1417,7 @@ mod test {
         cx.simulate_keystrokes("c s b (");
         cx.assert_state(
             indoc! {"
-                (ˇ( Zed ))
+                (ˇ( Codoxa ))
                 (ˇ( DeltaDB ))
             "},
             Mode::Normal,

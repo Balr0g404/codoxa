@@ -71,7 +71,7 @@ pub trait CloudLlmTokenProvider: Send + Sync {
     fn has_data_retention_consent(&self, cx: &impl AppContext) -> bool;
 }
 
-/// Why an authenticated request to the Zed LLM service failed before a
+/// Why an authenticated request to the Codoxa LLM service failed before a
 /// response arrived.
 #[derive(Debug, Error)]
 pub enum LlmRequestError {
@@ -96,7 +96,7 @@ impl LlmRequestError {
                     PROVIDER_NAME,
                     Some(StatusCode::UNAUTHORIZED),
                     None,
-                    "Zed rejected the credentials for this request.".to_string(),
+                    "Codoxa rejected the credentials for this request.".to_string(),
                     None,
                     ProviderErrorCategory::Authentication,
                 )
@@ -106,7 +106,7 @@ impl LlmRequestError {
                     PROVIDER_NAME,
                     None,
                     None,
-                    "Not signed in to Zed.".to_string(),
+                    "Not signed in to Codoxa.".to_string(),
                     None,
                     ProviderErrorCategory::Authentication,
                 )
@@ -150,7 +150,7 @@ fn payment_required_error(status: StatusCode) -> LanguageModelCompletionError {
     )
 }
 
-/// Sends an authenticated request to the Zed LLM service, retrying once with
+/// Sends an authenticated request to the Codoxa LLM service, retrying once with
 /// a refreshed token if the server signals that the cached LLM token is
 /// expired or otherwise rejected. Returns the raw response so callers can
 /// inspect headers and stream the body.
@@ -407,7 +407,7 @@ struct ApiError {
     headers: HeaderMap<HeaderValue>,
 }
 
-/// Represents error responses from Zed's cloud API.
+/// Represents error responses from Codoxa's cloud API.
 ///
 /// Example JSON for an upstream HTTP error:
 /// ```json
@@ -489,7 +489,7 @@ impl From<ApiError> for LanguageModelCompletionError {
     }
 }
 
-/// Describes a model from the Zed cloud model list.
+/// Describes a model from the Codoxa cloud model list.
 pub fn language_model(model: &cloud_llm_client::LanguageModel) -> LanguageModel {
     use cloud_llm_client::LanguageModelProvider::*;
     let supports_explicit_compaction = supports_explicit_compaction(model);
@@ -1893,7 +1893,7 @@ mod tests {
             ),
         }
 
-        // Regular 500 error without upstream_http_error should preserve the Zed rejection
+        // Regular 500 error without upstream_http_error should preserve the Codoxa rejection
         let error_body = "Regular internal server error";
 
         let api_error = ApiError {

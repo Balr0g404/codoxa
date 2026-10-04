@@ -1,2 +1,2 @@
-ZED_ENVIRONMENT=production
+CODOXA_ENVIRONMENT=production
 RUST_LOG=info

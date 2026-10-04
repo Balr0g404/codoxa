@@ -1,48 +1,59 @@
-# Zed
+# Codoxa
 
-[![Zed](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/zed-industries/zed/main/assets/badge/v0.json)](https://zed.dev)
-[![CI](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml/badge.svg)](https://github.com/zed-industries/zed/actions/workflows/run_tests.yml)
+Codoxa is a native code editor, written in Rust, that runs VS Code extensions
+installed from [Open VSX](https://open-vsx.org). It is a fork of
+[Zed](https://github.com/zed-industries/zed), and keeps its GPU-rendered
+interface (GPUI) and its editing core.
 
-Welcome to Zed, a high-performance, multiplayer code editor from the creators of [Atom](https://github.com/atom/atom) and [Tree-sitter](https://github.com/tree-sitter/tree-sitter).
+Codoxa is not affiliated with Zed Industries, Inc. "Zed" is their trademark.
 
----
+## Status
 
-### Installation
+Early. Under way:
 
-On macOS, Linux, and Windows you can [download Zed directly](https://zed.dev/download) or install Zed via your local package manager ([macOS](https://zed.dev/docs/installation#macos)/[Linux](https://zed.dev/docs/linux#installing-via-a-package-manager)/[Windows](https://zed.dev/docs/windows#package-managers)).
+- **VS Code extensions**: installed from Open VSX (`vscode: install extension`
+  in the command palette), started in a JS runtime, their commands listed in the
+  command palette and their messages shown as toasts. Themes, languages,
+  formatting, diagnostics and the rest of the VS Code API are not applied yet.
+  The bridge is [native-osscode-host](https://github.com/Balr0g404/native-osscode-host),
+  an editor-independent project; the glue is `crates/native_vscode_zed`.
+- **Everything else** is Zed as of the upstream revision this fork was last
+  merged with. Cloud services of Zed (accounts, collaboration, hosted AI,
+  extensions store, updates, telemetry) are not part of Codoxa and are being
+  disconnected.
 
-Other platforms are not yet available:
+## Running it
 
-- Web ([tracking discussion](https://github.com/zed-industries/zed/discussions/26195))
+You need the Rust toolchain pinned in `rust-toolchain.toml`, the system packages
+`script/linux` installs, `node`, and a checkout of `native-osscode-host` next to
+this one (`../native-osscode-host`).
 
-### Developing Zed
+```sh
+make run          # build, install the demo extension, start with its own data directory
+make help         # the other targets
+```
 
-- [Building Zed for macOS](./docs/src/development/macos.md)
-- [Building Zed for Linux](./docs/src/development/linux.md)
-- [Building Zed for Windows](./docs/src/development/windows.md)
+`make run` keeps its data in `~/.local/share/codoxa-dev`. The project folder
+read by the editor is `.codoxa/`.
 
-### Contributing
+## Staying close to upstream
 
-See [CONTRIBUTING.md](./CONTRIBUTING.md) for ways you can contribute to Zed.
+Product names (the name Codoxa, environment variables `CODOXA_*`, the `codoxa://`
+scheme, `.codoxa/`, application identifiers) were changed by
+`script/rename-to-codoxa.py`. Internal names (crates such as `zed_actions`,
+Rust identifiers, action namespaces) are Zed's, so that merging upstream stays
+possible. After a merge, run the script again.
 
-Also... we're hiring! Check out our [jobs](https://zed.dev/jobs) page for open roles.
+Two branches matter: `main` follows `upstream/main` (`git fetch upstream`);
+Codoxa's own work is done on branches off it.
 
-### Licensing
+## Licensing
 
-Zed source code is licensed primarily under GPL-3.0-or-later, with Apache-2.0 components where marked.
+Codoxa source code is licensed primarily under GPL-3.0-or-later, with
+Apache-2.0 components where marked (`LICENSE-GPL`, `LICENSE-APACHE`). The
+copyright of Zed Industries, Inc. on the code it wrote is kept, as the licenses
+require. `native-osscode-host` is MIT OR Apache-2.0.
 
-License information for third party dependencies must be correctly provided for CI to pass.
-
-We use [`cargo-about`](https://github.com/EmbarkStudios/cargo-about) to automatically comply with open source licenses. If CI is failing, check the following:
-
-- Is it showing a `no license specified` error for a crate you've created? If so, add `publish = false` under `[package]` in your crate's Cargo.toml.
-- Is the error `failed to satisfy license requirements` for a dependency? If so, first determine what license the project has and whether this system is sufficient to comply with this license's requirements. If you're unsure, ask a lawyer. Once you've verified that this system is acceptable add the license's SPDX identifier to the `accepted` array in `script/licenses/zed-licenses.toml`.
-- Is `cargo-about` unable to find the license for a dependency? If so, add a clarification field at the end of `script/licenses/zed-licenses.toml`, as specified in the [cargo-about book](https://embarkstudios.github.io/cargo-about/cli/generate/config.html#crate-configuration).
-
-## Sponsorship
-
-Zed is developed by **Zed Industries, Inc.**, a for-profit company.
-
-If you’d like to financially support the project, you can do so via GitHub Sponsors.
-Sponsorships go directly to Zed Industries and are used as general company revenue.
-There are no perks or entitlements associated with sponsorship.
+License information for third-party dependencies is generated with
+[`cargo-about`](https://github.com/EmbarkStudios/cargo-about); see
+`script/licenses/` and `script/check-licenses`.

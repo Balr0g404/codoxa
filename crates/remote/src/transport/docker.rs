@@ -133,7 +133,7 @@ impl DockerExecConnection {
     /// using unique delimiters, so that shell initialization noise (e.g. from
     /// BASH_ENV or .bashrc) does not corrupt the result.
     async fn run_docker_exec_delimited(&self, script: &str) -> Result<String> {
-        const MARKER: &str = "=====ZED_DELIM_7f3a9c=====";
+        const MARKER: &str = "=====CODOXA_DELIM_7f3a9c=====";
         let wrapped =
             format!("printf '{MARKER}'; {script}; __exit=$?; printf '{MARKER}'; exit $__exit");
         let output = self
@@ -278,7 +278,7 @@ impl DockerExecConnection {
             ReleaseChannel::Nightly => Ok(None),
             ReleaseChannel::Dev => {
                 anyhow::bail!(
-                    "ZED_BUILD_REMOTE_SERVER is not set and no remote server exists at ({:?})",
+                    "CODOXA_BUILD_REMOTE_SERVER is not set and no remote server exists at ({:?})",
                     dst_path
                 )
             }
@@ -688,7 +688,7 @@ impl RemoteConnection for DockerExecConnection {
         let mut docker_args = vec!["exec".to_string()];
 
         push_environment(&mut docker_args, &self.connection_options.remote_env);
-        for env_var in ["RUST_LOG", "RUST_BACKTRACE", "ZED_GENERATE_MINIDUMPS"] {
+        for env_var in ["RUST_LOG", "RUST_BACKTRACE", "CODOXA_GENERATE_MINIDUMPS"] {
             if let Some(value) = std::env::var(env_var).ok() {
                 docker_args.push("-e".to_string());
                 docker_args.push(format!("{env_var}={value}"));

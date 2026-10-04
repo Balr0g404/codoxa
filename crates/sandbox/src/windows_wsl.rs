@@ -98,7 +98,7 @@ set -eu
 channel="$1"
 version="$2"
 dest="$HOME/.local/libexec/zed/$channel"
-marker="$dest/.zed-wsl-helper-version"
+marker="$dest/.codoxa-wsl-helper-version"
 want="$channel $version"
 
 # Reuse an exact, already-installed channel+version — but never for the floating
@@ -747,9 +747,9 @@ fn probe_script() -> String {
 ///
 /// Successful results are cached per distro for the life of the process —
 /// like `linux_bubblewrap::is_available`, the answers can't realistically
-/// change while Zed runs. Failures are deliberately *not* cached so a user
+/// change while Codoxa runs. Failures are deliberately *not* cached so a user
 /// who installs `bwrap` (or lifts a user-namespace restriction) after seeing
-/// the error can retry the command without restarting Zed.
+/// the error can retry the command without restarting Codoxa.
 async fn probe_environment(wsl_exe: &Path, distro: Option<&str>) -> Result<EnvironmentProbe> {
     static CACHE: OnceLock<Mutex<HashMap<Option<String>, EnvironmentProbe>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -854,7 +854,7 @@ fn parse_probe_output(stdout: &str) -> Result<EnvironmentProbe> {
 /// Successful resolutions are cached per `(distro, channel, version)` for the
 /// life of the process — once provisioned, the path won't change. Failures are
 /// not cached, so a user who installs `curl` (or fixes networking) after an
-/// error can retry without restarting Zed.
+/// error can retry without restarting Codoxa.
 async fn ensure_wsl_zed_helper(
     wsl_exe: &Path,
     distro: Option<&str>,
@@ -862,13 +862,13 @@ async fn ensure_wsl_zed_helper(
     version: &str,
 ) -> Result<String> {
     // TODO: Remove this development override once WSL canonical-path handling is released.
-    if let Some(helper) = std::env::var_os("ZED_WSL_SANDBOX_HELPER") {
+    if let Some(helper) = std::env::var_os("CODOXA_WSL_SANDBOX_HELPER") {
         let helper = helper
             .into_string()
-            .map_err(|_| anyhow::anyhow!("ZED_WSL_SANDBOX_HELPER is not valid UTF-8"))?;
+            .map_err(|_| anyhow::anyhow!("CODOXA_WSL_SANDBOX_HELPER is not valid UTF-8"))?;
         ensure!(
             helper.starts_with('/'),
-            "ZED_WSL_SANDBOX_HELPER must be an absolute path inside WSL"
+            "CODOXA_WSL_SANDBOX_HELPER must be an absolute path inside WSL"
         );
         return Ok(helper);
     }
@@ -1775,7 +1775,7 @@ mod tests {
     #[test]
     fn bwrap_binds_explicit_writable_file_paths() {
         let args = build_bwrap_args(
-            &["/mnt/c/Users/me/AppData/Roaming/Zed/AGENTS.md".to_string()],
+            &["/mnt/c/Users/me/AppData/Roaming/Codoxa/AGENTS.md".to_string()],
             &[],
             SandboxPermissions::default(),
             None,
@@ -1785,8 +1785,8 @@ mod tests {
         assert!(args.windows(3).any(|window| window
             == [
                 "--bind",
-                "/mnt/c/Users/me/AppData/Roaming/Zed/AGENTS.md",
-                "/mnt/c/Users/me/AppData/Roaming/Zed/AGENTS.md"
+                "/mnt/c/Users/me/AppData/Roaming/Codoxa/AGENTS.md",
+                "/mnt/c/Users/me/AppData/Roaming/Codoxa/AGENTS.md"
             ]));
     }
 

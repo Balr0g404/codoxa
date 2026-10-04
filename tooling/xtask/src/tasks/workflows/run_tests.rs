@@ -146,7 +146,7 @@ pub(crate) fn run_tests() -> Workflow {
 /// Controls which features `orchestrate_impl` includes in the generated script.
 #[derive(PartialEq, Eq)]
 enum OrchestrateTarget {
-    /// For the main Zed repo: includes the cargo package filter and extension
+    /// For the main Codoxa repo: includes the cargo package filter and extension
     /// change detection, but no working-directory scoping.
     ZedRepo,
     /// For individual extension repos: scopes changed-file detection to the
@@ -425,7 +425,7 @@ pub(crate) fn run_ts_query_ls(context: RunContext) -> Step<Run> {
         "$GITHUB_WORKSPACE/ts_query_ls" format --check {directory} || {{
             echo "Found unformatted queries, please format them with ts_query_ls."
             echo "For easy use, install the Tree-sitter query extension:"
-            echo "zed://extension/tree-sitter-query"
+            echo "codoxa://extension/tree-sitter-query"
             false
         }}"#,
         directory = match context {

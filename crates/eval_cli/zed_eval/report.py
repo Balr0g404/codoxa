@@ -12,7 +12,7 @@ The per-trial record has two sources, one canonical each, with no fallbacks:
   - The verdict (pass/fail/errored) comes from the harness' own trial result
     (verifier rewards) — rubric judge for SWE-Atlas, test scripts for
     Terminal-Bench and DeepSWE.
-  - Resource usage (tokens / steps / tool calls) comes from the Zed agent's
+  - Resource usage (tokens / steps / tool calls) comes from the Codoxa agent's
     `result.json`, which eval-cli emits identically on every harness. There is
     deliberately no secondary parser: if a metric isn't in `result.json`, it's
     reported as absent rather than reconstructed from another file.
@@ -36,7 +36,7 @@ ET_CACHE_CREATION = 1.0
 ET_OUTPUT = 4.0
 
 HARBOR_TRIAL_KEYS = {"task_name", "trial_name", "verifier_result"}
-ZED_RESULT_KEYS = {"status", "duration_secs"}
+CODOXA_RESULT_KEYS = {"status", "duration_secs"}
 
 
 def load_json(path: Path) -> Any:
@@ -74,7 +74,7 @@ def load_zed_result(trial_dir: Path) -> dict | None:
         if path.parent == trial_dir:
             continue
         data = load_json(path)
-        if isinstance(data, dict) and ZED_RESULT_KEYS & data.keys():
+        if isinstance(data, dict) and CODOXA_RESULT_KEYS & data.keys():
             return data
     return None
 

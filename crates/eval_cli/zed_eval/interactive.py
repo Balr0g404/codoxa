@@ -148,7 +148,7 @@ def configure_interactive_suite(args: argparse.Namespace) -> None:
 
     model_choice = prompt_choice("Base model", INTERACTIVE_MODEL_CHOICES, "sonnet-4.6")
     if model_choice == "custom-zed-model":
-        args.model = prompt("Zed model id (provider/model)", args.model)
+        args.model = prompt("Codoxa model id (provider/model)", args.model)
     elif model_choice == "custom-baseten-model":
         args.model_provider = "baseten"
         args.baseten_model = prompt_required("Baseten model id")

@@ -47,7 +47,7 @@ class JudgeConfig:
     upstream: str
     auth_env: str
     # Floor for the judge's max_completion_tokens, applied by the in-sandbox
-    # judge shim (ZED_JUDGE_MAX_TOKENS). Set for Baseten judges so the runtime
+    # judge shim (CODOXA_JUDGE_MAX_TOKENS). Set for Baseten judges so the runtime
     # judge matches the offline calibration (8192); left None for the
     # opus/leaderboard path so it stays leaderboard-faithful at the verifier's
     # hardcoded 2048.
@@ -65,12 +65,12 @@ def judge_verifier_args(judge: JudgeConfig, judge_model: str) -> list[str]:
         "--ve",
         "EVAL_API_KEY=unused-by-agent-evals-proxy",
         "--ve",
-        f"ZED_JUDGE_UPSTREAM={judge.upstream}",
+        f"CODOXA_JUDGE_UPSTREAM={judge.upstream}",
         "--ve",
-        f"ZED_JUDGE_AUTH_ENV={judge.auth_env}",
+        f"CODOXA_JUDGE_AUTH_ENV={judge.auth_env}",
     ]
     if judge.max_tokens is not None:
-        args.extend(["--ve", f"ZED_JUDGE_MAX_TOKENS={judge.max_tokens}"])
+        args.extend(["--ve", f"CODOXA_JUDGE_MAX_TOKENS={judge.max_tokens}"])
     return args
 
 

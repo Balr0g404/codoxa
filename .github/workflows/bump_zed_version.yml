@@ -19,8 +19,8 @@ jobs:
       name: steps::authenticate_as_zippy
       uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859
       with:
-        app-id: ${{ secrets.ZED_ZIPPY_APP_ID }}
-        private-key: ${{ secrets.ZED_ZIPPY_APP_PRIVATE_KEY }}
+        app-id: ${{ secrets.CODOXA_ZIPPY_APP_ID }}
+        private-key: ${{ secrets.CODOXA_ZIPPY_APP_PRIVATE_KEY }}
         owner: ${{ github.repository_owner }}
         repositories: ${{ github.event.repository.name }}
         permission-contents: read
@@ -99,8 +99,8 @@ jobs:
       name: steps::authenticate_as_zippy
       uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859
       with:
-        app-id: ${{ secrets.ZED_ZIPPY_APP_ID }}
-        private-key: ${{ secrets.ZED_ZIPPY_APP_PRIVATE_KEY }}
+        app-id: ${{ secrets.CODOXA_ZIPPY_APP_ID }}
+        private-key: ${{ secrets.CODOXA_ZIPPY_APP_PRIVATE_KEY }}
         owner: ${{ github.repository_owner }}
         repositories: ${{ github.event.repository.name }}
         permission-contents: write
@@ -121,12 +121,12 @@ jobs:
     - name: steps::create_pull_request
       uses: peter-evans/create-pull-request@98357b18bf14b5342f975ff684046ec3b2a07725
       with:
-        title: Bump Zed to v${{ needs.resolve_versions.outputs.next_version }}
+        title: Bump Codoxa to v${{ needs.resolve_versions.outputs.next_version }}
         body: |-
           Release Notes:
 
           - N/A
-        commit-message: Bump Zed to v${{ needs.resolve_versions.outputs.next_version }}
+        commit-message: Bump Codoxa to v${{ needs.resolve_versions.outputs.next_version }}
         branch: ${{ needs.resolve_versions.outputs.pr_branch }}
         committer: zed-zippy[bot] <234243425+zed-zippy[bot]@users.noreply.github.com>
         author: zed-zippy[bot] <234243425+zed-zippy[bot]@users.noreply.github.com>
@@ -147,8 +147,8 @@ jobs:
       name: steps::authenticate_as_zippy
       uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859
       with:
-        app-id: ${{ secrets.ZED_ZIPPY_APP_ID }}
-        private-key: ${{ secrets.ZED_ZIPPY_APP_PRIVATE_KEY }}
+        app-id: ${{ secrets.CODOXA_ZIPPY_APP_ID }}
+        private-key: ${{ secrets.CODOXA_ZIPPY_APP_PRIVATE_KEY }}
         owner: ${{ github.repository_owner }}
         repositories: ${{ github.event.repository.name }}
         permission-contents: write
@@ -206,8 +206,8 @@ jobs:
       name: steps::authenticate_as_zippy
       uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859
       with:
-        app-id: ${{ secrets.ZED_ZIPPY_APP_ID }}
-        private-key: ${{ secrets.ZED_ZIPPY_APP_PRIVATE_KEY }}
+        app-id: ${{ secrets.CODOXA_ZIPPY_APP_ID }}
+        private-key: ${{ secrets.CODOXA_ZIPPY_APP_PRIVATE_KEY }}
         owner: ${{ github.repository_owner }}
         repositories: ${{ github.event.repository.name }}
         permission-contents: write

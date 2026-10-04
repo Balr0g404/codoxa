@@ -33,7 +33,7 @@ pub fn gpui_crates(graph: &PackageGraph) -> Result<PackageSet<'_>> {
         // we do not need dev dependencies for releases
         .resolve_with_fn(|_, link| !link.dev_only());
 
-    // Keep all workspace crates and Zed forks
+    // Keep all workspace crates and Codoxa forks
     Ok(
         dependencies.filter(DependencyDirection::Reverse, |package| {
             package.in_workspace() || is_zed_fork(package.source())

@@ -49,7 +49,7 @@ CLA_RETRY_COMMENT = "@cla-bot check"
 
 CLA_CLOSE_COMMENT = f"""{CLA_CLOSE_MARKER}
 
-Closing this pull request because Zed's contribution requirements have not been
+Closing this pull request because Codoxa's contribution requirements have not been
 met: the Contributor License Agreement is unsigned after seven days and a
 final automated re-check.
 

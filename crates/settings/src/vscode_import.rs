@@ -102,7 +102,7 @@ impl VsCodeSettings {
     fn read_window_title_format(&self) -> Option<String> {
         self.read_string("window.title")
             .map(|template| translate_vscode_window_title_format(&template))
-            // If every placeholder is dropped during translation, keep Zed's
+            // If every placeholder is dropped during translation, keep Codoxa's
             // default title behavior instead of importing a template that
             // renders as nothing but whitespace.
             .filter(|template| !template.trim().is_empty())
@@ -1143,7 +1143,7 @@ impl VsCodeSettings {
             scan_symlinks: None,
             private_files: None,
             hidden_files: None,
-            // Zed cannot represent the writable exceptions in `files.readonlyExclude`
+            // Codoxa cannot represent the writable exceptions in `files.readonlyExclude`
             read_only_files: Self::enabled_patterns(
                 self.read_value("files.readonlyInclude").filter(|_| {
                     !self
@@ -1166,7 +1166,7 @@ impl VsCodeSettings {
                 patterns
                     .iter()
                     .filter(|(pattern, enabled)| {
-                        // Zed reserves `...` for inheritance, not a literal path
+                        // Codoxa reserves `...` for inheritance, not a literal path
                         !pattern.is_empty()
                             && pattern.as_str() != SplicingVec::REST
                             && enabled.as_bool() == Some(true)
@@ -1205,7 +1205,7 @@ fn translate_vscode_window_title_format(template: &str) -> String {
             | "remoteHost" | "appName" | "branch" | "separator" => {
                 translated.push_str(&template[variable_start..=content_end]);
             }
-            // Keep VS Code alias support in the importer so native Zed settings
+            // Keep VS Code alias support in the importer so native Codoxa settings
             // only expose the documented placeholder names.
             "rootName" => translated.push_str("${projectName}"),
             "activeEditorShort" => translated.push_str("${fileName}"),
@@ -1213,7 +1213,7 @@ fn translate_vscode_window_title_format(template: &str) -> String {
             "activeEditorLong" => translated.push_str("${filePath}"),
             "activeRepositoryBranchName" => translated.push_str("${branch}"),
             // VS Code's `${remoteName}` is a provider label such as `SSH`, while
-            // Zed's `${remoteName}` resolves to the connection's name or host,
+            // Codoxa's `${remoteName}` resolves to the connection's name or host,
             // so the token is dropped rather than imported with mismatched
             // semantics.
             _ => {}
@@ -1583,7 +1583,7 @@ mod tests {
 
         assert_eq!(imported_title("{}"), None);
 
-        // VS Code variables are translated to their Zed equivalents.
+        // VS Code variables are translated to their Codoxa equivalents.
         assert_eq!(
             imported_title(
                 r#"{ "window.title": "${rootName} ${activeRepositoryBranchName} ${activeEditorMedium}" }"#,
@@ -1591,21 +1591,21 @@ mod tests {
             Some("${projectName} ${branch} ${relativePath}".to_string())
         );
 
-        // Zed-native variables pass through unchanged.
+        // Codoxa-native variables pass through unchanged.
         assert_eq!(
             imported_title(r#"{ "window.title": "${projectName}${separator}${filePath}" }"#),
             Some("${projectName}${separator}${filePath}".to_string())
         );
 
         // VS Code's `${remoteName}` is a provider label such as `SSH`, which
-        // doesn't match Zed's connection-name semantics, so it is dropped.
+        // doesn't match Codoxa's connection-name semantics, so it is dropped.
         assert_eq!(
             imported_title(r#"{ "window.title": "${remoteName}: ${rootName}" }"#),
             Some(": ${projectName}".to_string())
         );
 
         // Templates that translate to nothing but whitespace fall back to
-        // Zed's default title instead of overriding it.
+        // Codoxa's default title instead of overriding it.
         assert_eq!(
             imported_title(r#"{ "window.title": " ${activeFolderShort} " }"#),
             None

@@ -225,7 +225,7 @@ impl MasterProcess {
 
 #[cfg(windows)]
 impl MasterProcess {
-    const CONNECTION_ESTABLISHED_MAGIC: &str = "ZED_SSH_CONNECTION_ESTABLISHED";
+    const CONNECTION_ESTABLISHED_MAGIC: &str = "CODOXA_SSH_CONNECTION_ESTABLISHED";
 
     pub fn new(
         askpass_script_path: &std::ffi::OsStr,
@@ -252,7 +252,7 @@ impl MasterProcess {
             .stderr(Stdio::piped())
             .env("SSH_ASKPASS_REQUIRE", "force")
             .env("SSH_ASKPASS", askpass_script_path)
-            .env("ZED_ASKPASS_SOCKET", askpass_socket_path)
+            .env("CODOXA_ASKPASS_SOCKET", askpass_socket_path)
             .args(additional_args)
             .arg(destination)
             .args(args);
@@ -472,7 +472,7 @@ impl RemoteConnection for SshRemoteConnection {
         delegate: Arc<dyn RemoteClientDelegate>,
         cx: &mut AsyncApp,
     ) -> Task<Result<i32>> {
-        const VARS: [&str; 3] = ["RUST_LOG", "RUST_BACKTRACE", "ZED_GENERATE_MINIDUMPS"];
+        const VARS: [&str; 3] = ["RUST_LOG", "RUST_BACKTRACE", "CODOXA_GENERATE_MINIDUMPS"];
         delegate.set_status(Some("Starting proxy"), cx);
 
         let Some(remote_binary_path) = self.remote_binary_path.clone() else {
@@ -897,7 +897,7 @@ impl SshRemoteConnection {
             ReleaseChannel::Nightly => Ok(None),
             ReleaseChannel::Dev => {
                 anyhow::bail!(
-                    "ZED_BUILD_REMOTE_SERVER is not set and no remote server exists at ({:?})",
+                    "CODOXA_BUILD_REMOTE_SERVER is not set and no remote server exists at ({:?})",
                     dst_path
                 )
             }
@@ -1329,7 +1329,7 @@ impl SshSocket {
             _proxy.script_path().as_ref().display().to_string(),
         );
         envs.insert(
-            "ZED_ASKPASS_SOCKET".into(),
+            "CODOXA_ASKPASS_SOCKET".into(),
             _proxy.socket_path().as_ref().display().to_string(),
         );
 
@@ -2206,10 +2206,10 @@ mod tests {
     fn test_sftp_put_command_quotes_paths() {
         assert_eq!(
             sftp_put_command(
-                "/tmp/Zed Repro/remote_server",
+                "/tmp/Codoxa Repro/remote_server",
                 ".zed_server/downloaded server",
             ),
-            "put \"/tmp/Zed Repro/remote_server\" \".zed_server/downloaded server\"\n"
+            "put \"/tmp/Codoxa Repro/remote_server\" \".zed_server/downloaded server\"\n"
         );
     }
 
@@ -2217,10 +2217,10 @@ mod tests {
     fn test_sftp_put_command_escapes_quotes_in_paths() {
         assert_eq!(
             sftp_put_command(
-                r#"/tmp/Zed "Nightly"/remote_server"#,
+                r#"/tmp/Codoxa "Nightly"/remote_server"#,
                 ".zed_server/remote_server",
             ),
-            "put \"/tmp/Zed \\\"Nightly\\\"/remote_server\" \".zed_server/remote_server\"\n"
+            "put \"/tmp/Codoxa \\\"Nightly\\\"/remote_server\" \".zed_server/remote_server\"\n"
         );
     }
 
@@ -2247,10 +2247,10 @@ mod tests {
     fn test_sftp_put_command_doubles_windows_source_backslashes_on_all_platforms() {
         assert_eq!(
             sftp_put_command(
-                r"C:\Users\Smit\Zed Repro\remote_server",
+                r"C:\Users\Smit\Codoxa Repro\remote_server",
                 ".zed_server/remote_server",
             ),
-            "put \"C:\\\\Users\\\\Smit\\\\Zed Repro\\\\remote_server\" \".zed_server/remote_server\"\n"
+            "put \"C:\\\\Users\\\\Smit\\\\Codoxa Repro\\\\remote_server\" \".zed_server/remote_server\"\n"
         );
     }
 

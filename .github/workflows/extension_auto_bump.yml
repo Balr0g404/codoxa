@@ -69,8 +69,8 @@ jobs:
       max-parallel: 1
     uses: ./.github/workflows/extension_bump.yml
     secrets:
-      app-id: ${{ secrets.ZED_ZIPPY_APP_ID }}
-      app-secret: ${{ secrets.ZED_ZIPPY_APP_PRIVATE_KEY }}
+      app-id: ${{ secrets.CODOXA_ZIPPY_APP_ID }}
+      app-secret: ${{ secrets.CODOXA_ZIPPY_APP_PRIVATE_KEY }}
     with:
       working-directory: ${{ matrix.extension }}
       force-bump: false

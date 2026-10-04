@@ -67,7 +67,7 @@ impl KeymapOverlay {
     }
 }
 
-const FRONT_MATTER_COMMENT: &str = "<!-- ZED_META {} -->";
+const FRONT_MATTER_COMMENT: &str = "<!-- CODOXA_META {} -->";
 
 fn main() -> Result<()> {
     zlog::init();
@@ -836,7 +836,7 @@ fn handle_postprocessing() -> Result<()> {
 
         title_tag_contents
             .trim()
-            .strip_suffix("- Zed")
+            .strip_suffix("- Codoxa")
             .unwrap_or(title_tag_contents)
             .trim()
             .to_string()

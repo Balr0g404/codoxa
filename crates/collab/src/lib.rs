@@ -134,8 +134,11 @@ pub struct Config {
     pub kinesis_stream: Option<String>,
     pub kinesis_access_key: Option<String>,
     pub kinesis_secret_key: Option<String>,
+    #[serde(rename = "codoxa_environment")]
     pub zed_environment: Arc<str>,
+    #[serde(rename = "codoxa_cloud_internal_api_key")]
     pub zed_cloud_internal_api_key: String,
+    #[serde(rename = "codoxa_client_checksum_seed")]
     pub zed_client_checksum_seed: Option<String>,
 }
 
@@ -153,7 +156,7 @@ impl Config {
         }
     }
 
-    /// Returns the base Zed Cloud URL.
+    /// Returns the base Codoxa Cloud URL.
     pub fn zed_cloud_url(&self) -> &str {
         match self.zed_environment.as_ref() {
             "development" => "http://localhost:8787",

@@ -1,7 +1,7 @@
 # Codoxa: build and run the editor with VS Code extension support.
 #
-# The development binary shares its application name with Zed, so `run` always
-# uses its own data directory (DATA_DIR) and never touches ~/.local/share/zed.
+# The development binary shares its application name with Codoxa, so `run` always
+# uses its own data directory (DATA_DIR) and never touches ~/.local/share/codoxa.
 
 # native-osscode-host, the sibling checkout (see crates/native_vscode_zed).
 HOST_DIR ?= $(abspath ../native-osscode-host)
@@ -15,7 +15,7 @@ DEMO_NAME ?= native-osscode-host.hello-world-0.0.1
 RUST_LOG ?= info,native_vscode_zed=debug
 
 CARGO ?= cargo
-ZED := target/debug/zed
+ZED := target/debug/codoxa
 EXTENSIONS_DIR := $(DATA_DIR)/vscode-extensions
 
 .DEFAULT_GOAL := help

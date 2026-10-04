@@ -1,6 +1,6 @@
-# Zed Schema Generator
+# Codoxa Schema Generator
 
-Prints various Zed schemas to stdout.
+Prints various Codoxa schemas to stdout.
 
 ## Usage
 
