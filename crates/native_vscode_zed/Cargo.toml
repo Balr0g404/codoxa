@@ -17,10 +17,14 @@ anyhow.workspace = true
 command_palette_hooks.workspace = true
 futures.workspace = true
 gpui.workspace = true
+http_client.workspace = true
 log.workspace = true
 paths.workspace = true
+picker.workspace = true
 schemars.workspace = true
 serde.workspace = true
+ui.workspace = true
+url.workspace = true
 util.workspace = true
 workspace.workspace = true
 
@@ -32,11 +36,19 @@ workspace.workspace = true
 native-osscode-api = { path = "../../../native-osscode-host/crates/native-osscode-api" }
 native-osscode-core = { path = "../../../native-osscode-host/crates/native-osscode-core" }
 native-osscode-manifest = { path = "../../../native-osscode-host/crates/native-osscode-manifest" }
+native-osscode-registry = { path = "../../../native-osscode-host/crates/native-osscode-registry" }
 native-osscode-platform = { path = "../../../native-osscode-host/crates/native-osscode-platform" }
 native-osscode-runtime = { path = "../../../native-osscode-host/crates/native-osscode-runtime" }
+native-osscode-vsix = { path = "../../../native-osscode-host/crates/native-osscode-vsix" }
 
 [dev-dependencies]
+editor = { workspace = true, features = ["test-support"] }
+settings.workspace = true
+http_client = { workspace = true, features = ["test-support"] }
+menu.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
+zip = { version = "8.6.0", default-features = false }
 gpui = { workspace = true, features = ["test-support"] }
 project = { workspace = true, features = ["test-support"] }
 workspace = { workspace = true, features = ["test-support"] }

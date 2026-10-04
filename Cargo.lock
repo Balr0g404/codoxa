@@ -11424,6 +11424,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-osscode-registry"
+version = "0.0.1"
+dependencies = [
+ "native-osscode-manifest",
+ "native-osscode-vsix",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "native-osscode-runtime"
 version = "0.0.1"
 dependencies = [
@@ -11481,21 +11492,32 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "command_palette_hooks",
+ "editor",
  "futures 0.3.34",
  "gpui",
+ "http_client",
  "log",
+ "menu",
  "native-osscode-api",
  "native-osscode-core",
  "native-osscode-manifest",
  "native-osscode-platform",
+ "native-osscode-registry",
  "native-osscode-runtime",
+ "native-osscode-vsix",
  "paths",
+ "picker",
  "project",
  "schemars 1.0.4",
  "serde",
  "serde_json",
+ "settings",
+ "sha2",
+ "ui",
+ "url",
  "util",
  "workspace",
+ "zip 8.6.0",
 ]
 
 [[package]]
