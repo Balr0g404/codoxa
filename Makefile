@@ -14,7 +14,16 @@ DEMO ?= $(HOST_DIR)/fixtures/hello-world
 DEMO_NAME ?= native-osscode-host.hello-world-0.0.1
 RUST_LOG ?= info,native_vscode_zed=debug
 
-CARGO ?= cargo
+# Compiling Codoxa takes 20+ GB at 22 parallel rustc. When the desktop's
+# systemd-oomd sees that pressure it kills the whole terminal. cargo therefore
+# runs in its own memory-limited scope (the kernel slows it down instead) with
+# fewer jobs. Override: BUILD_MEMORY=24G JOBS=22, or BUILD_MEMORY= to disable.
+BUILD_MEMORY ?= 18G
+BUILD_MAX ?= 24G
+JOBS ?= 10
+LIMIT := $(if $(and $(BUILD_MEMORY),$(shell command -v systemd-run 2>/dev/null)),systemd-run --user --scope -q -p MemoryHigh=$(BUILD_MEMORY) -p MemoryMax=$(BUILD_MAX) --,)
+CARGO ?= $(LIMIT) cargo
+export CARGO_BUILD_JOBS ?= $(JOBS)
 ZED := target/debug/codoxa
 EXTENSIONS_DIR := $(DATA_DIR)/vscode-extensions
 
