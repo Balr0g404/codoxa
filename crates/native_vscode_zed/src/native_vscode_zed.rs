@@ -6,6 +6,13 @@
 //! (`contributes.commands`) is listed there, and running one activates its
 //! extension if needed. What they show (`window.showInformationMessage`...)
 //! becomes a toast in the active window.
+//!
+//! To bind a key to an extension's command, give the action its argument in
+//! the keymap:
+//!
+//! ```json
+//! { "bindings": { "ctrl-alt-h": ["vscode::ExecuteCommand", { "command": "helloWorld.sayHello" }] } }
+//! ```
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -618,5 +625,32 @@ mod tests {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(20));
         }
+    }
+
+    #[gpui::test]
+    fn a_keymap_can_bind_a_key_to_an_extension_command(cx: &mut TestAppContext) {
+        // What a keymap's `["vscode::ExecuteCommand", { "command": ... }]`
+        // builds: the action, with its argument.
+        let built = cx
+            .update(|cx| {
+                cx.build_action(
+                    "vscode::ExecuteCommand",
+                    Some(serde_json::json!({ "command": "helloWorld.sayHello" })),
+                )
+            })
+            .expect("the action is registered");
+        assert!(built.partial_eq(&ExecuteCommand {
+            command: "helloWorld.sayHello".into(),
+        }));
+        // An unknown field is refused rather than ignored.
+        cx.update(|cx| {
+            assert!(
+                cx.build_action(
+                    "vscode::ExecuteCommand",
+                    Some(serde_json::json!({ "command": "x", "typo": 1 })),
+                )
+                .is_err()
+            )
+        });
     }
 }

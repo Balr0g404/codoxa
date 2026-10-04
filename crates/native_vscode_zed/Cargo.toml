@@ -25,7 +25,10 @@ util.workspace = true
 workspace.workspace = true
 
 # native-osscode-host, a sibling checkout during development (PLAN.md M15).
-# Before publishing, pin these to a git revision.
+# For CI or a clone without the sibling checkout, `make pin-host` pins them to
+# a pushed revision of the host (and `make unpin-host` goes back). The host's
+# crates need regex >= 1.12.4 and plist >= 1.10.1, which is why Cargo.lock
+# moves those two.
 native-osscode-api = { path = "../../../native-osscode-host/crates/native-osscode-api" }
 native-osscode-core = { path = "../../../native-osscode-host/crates/native-osscode-core" }
 native-osscode-manifest = { path = "../../../native-osscode-host/crates/native-osscode-manifest" }
@@ -33,6 +36,7 @@ native-osscode-platform = { path = "../../../native-osscode-host/crates/native-o
 native-osscode-runtime = { path = "../../../native-osscode-host/crates/native-osscode-runtime" }
 
 [dev-dependencies]
+serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 project = { workspace = true, features = ["test-support"] }
 workspace = { workspace = true, features = ["test-support"] }

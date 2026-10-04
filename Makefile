@@ -19,7 +19,11 @@ ZED := target/debug/zed
 EXTENSIONS_DIR := $(DATA_DIR)/vscode-extensions
 
 .DEFAULT_GOAL := help
-.PHONY: help preflight build run install-demo uninstall-demo check test clean-data
+# How crates/native_vscode_zed finds native-osscode-host when pinned (see pin-host).
+HOST_GIT ?= ssh://git@github.com/Balr0g404/native-osscode-host.git
+NVZ_TOML := crates/native_vscode_zed/Cargo.toml
+
+.PHONY: help preflight build run install-demo uninstall-demo check test clean-data pin-host unpin-host
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
@@ -59,3 +63,14 @@ test: preflight ## Run the adapter and palette tests (starts real Node processes
 clean-data: ## Delete DATA_DIR (the development database, settings and extensions)
 	@echo "removing $(DATA_DIR)"
 	rm -rf "$(DATA_DIR)"
+
+pin-host: preflight ## Depend on native-osscode-host by git revision (CI, or a clone without the sibling checkout)
+	@test -z "$$(git -C $(HOST_DIR) status --porcelain)" || { echo "commit the host's changes first"; exit 1; }
+	@rev=$$(git -C $(HOST_DIR) rev-parse HEAD); \
+	git -C $(HOST_DIR) branch -r --contains $$rev | grep -q . || { echo "push $$rev (git -C $(HOST_DIR) push) first: the dependency would not resolve"; exit 1; }; \
+	sed -i -E 's#^(native-osscode-[a-z]+) = \{ path = "[^"]*" \}#\1 = { git = "$(HOST_GIT)", rev = "'$$rev'" }#' $(NVZ_TOML); \
+	echo "native-osscode-host pinned at $$rev in $(NVZ_TOML)"
+
+unpin-host: ## Go back to the sibling checkout (path dependencies) for development
+	@sed -i -E 's#^(native-osscode-[a-z]+) = \{ git = "[^"]*", rev = "[^"]*" \}#\1 = { path = "../../../native-osscode-host/crates/\1" }#' $(NVZ_TOML)
+	@echo "native-osscode-host: path dependencies in $(NVZ_TOML)"
