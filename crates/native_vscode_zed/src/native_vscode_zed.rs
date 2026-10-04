@@ -65,11 +65,14 @@ actions!(
         /// Searches Open VSX and installs a VS Code extension.
         InstallExtension,
         /// Formats the file with a formatter from an installed VS Code extension.
-        FormatDocument
+        FormatDocument,
+        /// Lists the installed VS Code extensions: enable, disable, uninstall.
+        ManageExtensions
     ]
 );
 
 mod format;
+mod manage;
 mod themes;
 
 pub(crate) struct GlobalVsCodeExtensions(pub(crate) Entity<VsCodeExtensions>);
@@ -103,6 +106,8 @@ struct VsCodeExtensions {
     running: Vec<Running>,
     /// The names of the themes each extension (`publisher.name`) contributed.
     themes: std::collections::HashMap<String, Vec<SharedString>>,
+    /// Lower-cased `publisher.name` of the extensions the person disabled.
+    disabled: HashSet<String>,
     generation: usize,
 }
 
@@ -124,6 +129,29 @@ fn installed_extensions(entries: std::fs::ReadDir) -> Vec<(PathBuf, Manifest)> {
             Some((path, manifest))
         })
         .collect()
+}
+
+/// Deletes what an interrupted uninstall left (`.trash-*` folders), in the
+/// background.
+fn remove_leftover_trash(directory: &Path, cx: &mut App) {
+    let leftovers: Vec<PathBuf> = std::fs::read_dir(directory)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            entry.file_name().to_string_lossy().starts_with(".trash-")
+                && entry.file_type().is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+        })
+        .map(|entry| entry.path())
+        .collect();
+    if !leftovers.is_empty() {
+        cx.background_spawn(async move {
+            for folder in leftovers {
+                std::fs::remove_dir_all(&folder).log_err();
+            }
+        })
+        .detach();
+    }
 }
 
 /// Removes the other installed versions of the extension just installed in
@@ -189,6 +217,12 @@ pub fn init(cx: &mut App) {
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
         workspace.register_action(|workspace, _: &FormatDocument, window, cx| {
             format::run(workspace, window, cx)
+        });
+        workspace.register_action(|workspace, _: &ManageExtensions, window, cx| {
+            let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
+            workspace.toggle_modal(window, cx, |window, cx| {
+                manage::ManageExtensionsModal::new(extensions, window, cx)
+            });
         });
         workspace.register_action(|workspace, _: &InstallExtension, window, cx| {
             let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
@@ -367,6 +401,163 @@ impl VsCodeExtensions {
             .collect()
     }
 
+    /// The installed extensions, as the manager lists them (the newest
+    /// version of each), sorted by title.
+    pub(crate) fn entries(&self) -> Vec<manage::Entry> {
+        let Ok(entries) = std::fs::read_dir(extensions_dir()) else {
+            return Vec::new();
+        };
+        let disabled = manage::load_disabled();
+        let mut found = installed_extensions(entries);
+        found.sort_by(|(_, a), (_, b)| compare_versions(&b.version, &a.version));
+        let mut seen = HashSet::new();
+        let mut list: Vec<_> = found
+            .iter()
+            .filter(|(_, manifest)| seen.insert(manifest.id().key()))
+            .map(|(path, manifest)| {
+                let running = self
+                    .running
+                    .iter()
+                    .find(|running| running.id == manifest.id().to_string());
+                manage::entry(
+                    path,
+                    manifest,
+                    !disabled.contains(&manifest.id().key()),
+                    running.is_some(),
+                    running.and_then(|running| running.host.pid()),
+                )
+            })
+            .collect();
+        list.sort_by_key(|entry| entry.title.to_lowercase());
+        list
+    }
+
+    /// The directory and manifest of the newest installed version of `key`.
+    fn installed_copy(key: &str) -> Option<(PathBuf, Manifest)> {
+        let entries = std::fs::read_dir(extensions_dir()).ok()?;
+        installed_extensions(entries)
+            .into_iter()
+            .filter(|(_, manifest)| manifest.id().key() == key)
+            .max_by(|(_, a), (_, b)| compare_versions(&a.version, &b.version))
+    }
+
+    /// Changes the disabled set as it is on disk now (another window may have
+    /// changed it), saves it, and keeps it. Whether `change` did anything. On
+    /// a failed save nothing changes.
+    fn update_disabled(&mut self, change: impl FnOnce(&mut HashSet<String>) -> bool) -> Result<bool> {
+        let mut disabled = manage::load_disabled();
+        let changed = change(&mut disabled);
+        if changed {
+            manage::save_disabled(&disabled).context("saving the disabled extensions")?;
+        }
+        self.disabled = disabled;
+        Ok(changed)
+    }
+
+    /// Stops `key`: its runtime is shut down (not just forgotten: a running
+    /// command holds the host) and its themes removed.
+    fn stop(&mut self, key: &str, cx: &mut Context<Self>) {
+        let (stopped, running): (Vec<_>, Vec<_>) = std::mem::take(&mut self.running)
+            .into_iter()
+            .partition(|running| running.id.to_lowercase() == key);
+        self.running = running;
+        for stopped in stopped {
+            let host = stopped.host.clone();
+            drop(stopped);
+            cx.background_spawn(async move {
+                host.shutdown().await.log_err();
+            })
+            .detach();
+        }
+        for (id, names) in std::mem::take(&mut self.themes) {
+            if id.to_lowercase() == key {
+                themes::unregister(&names, cx);
+            } else {
+                self.themes.insert(id, names);
+            }
+        }
+    }
+
+    /// Enables or disables an installed extension, now and for the next start.
+    pub(crate) fn set_enabled(&mut self, key: &str, enabled: bool, cx: &mut Context<Self>) {
+        let changed = self.update_disabled(|disabled| {
+            if enabled {
+                disabled.remove(key)
+            } else {
+                disabled.insert(key.to_string())
+            }
+        });
+        match changed {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                log::error!("{error:#}");
+                show_message(cx, MessageSeverity::Error, format!("Cannot change the extension: {error:#}"));
+                return;
+            }
+        }
+        self.stop(key, cx);
+        if enabled && let Some((path, manifest)) = Self::installed_copy(key) {
+            self.register_themes(&path, &manifest, cx);
+            if let Err(error) = self.start(&path, cx) {
+                show_message(cx, MessageSeverity::Error, format!("Cannot start {}: {error:#}", manifest.id()));
+            }
+        }
+        theme_settings::reload_theme(cx);
+    }
+
+    /// Removes every installed version of an extension. The folders are
+    /// renamed out of the way first (instant, and a failure leaves the
+    /// extension where it was), then deleted in the background.
+    pub(crate) fn uninstall(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.stop(key, cx);
+        let root = extensions_dir();
+        let mut trash = Vec::new();
+        let mut failures = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(&root) {
+            for (path, manifest) in installed_extensions(entries) {
+                if manifest.id().key() != key {
+                    continue;
+                }
+                let moved = root.join(format!(
+                    ".trash-{}-{}",
+                    std::process::id(),
+                    trash.len() + failures.len()
+                ));
+                match std::fs::rename(&path, &moved) {
+                    Ok(()) => trash.push(moved),
+                    Err(error) => failures.push(format!("{}: {error}", path.display())),
+                }
+            }
+        }
+        // What could not be removed stays installed but off, so that the next
+        // start does not bring back half an extension.
+        let outcome = self.update_disabled(|disabled| {
+            if failures.is_empty() {
+                disabled.remove(key)
+            } else {
+                disabled.insert(key.to_string())
+            }
+        });
+        outcome.log_err();
+        cx.background_spawn(async move {
+            for folder in trash {
+                std::fs::remove_dir_all(&folder).log_err();
+            }
+        })
+        .detach();
+        theme_settings::reload_theme(cx);
+        if failures.is_empty() {
+            show_message(cx, MessageSeverity::Information, format!("Uninstalled {key}"));
+        } else {
+            show_message(
+                cx,
+                MessageSeverity::Error,
+                format!("Cannot remove {key} (it is disabled instead): {}", failures.join("; ")),
+            );
+        }
+    }
+
     /// Lower-cased `publisher.name` of every extension installed on disk,
     /// whether it runs code or not.
     pub(crate) fn installed_keys(&self) -> HashSet<String> {
@@ -388,6 +579,9 @@ impl VsCodeExtensions {
         cx: &mut Context<Self>,
     ) -> Result<bool> {
         let id = manifest.id().to_string();
+        // Installing is asking for it: a disabled extension comes back enabled.
+        self.update_disabled(|disabled| disabled.remove(&manifest.id().key()))
+            .log_err();
         self.running.retain(|running| running.id != id);
         remove_other_versions(location, manifest);
         if self.register_themes(location, manifest, cx) {
@@ -432,7 +626,9 @@ impl VsCodeExtensions {
         for names in std::mem::take(&mut self.themes).into_values() {
             themes::unregister(&names, cx);
         }
+        self.disabled = manage::load_disabled();
         let directory = extensions_dir();
+        remove_leftover_trash(&directory, cx);
         let entries = match std::fs::read_dir(&directory) {
             Ok(entries) => entries,
             Err(error) => {
@@ -444,6 +640,7 @@ impl VsCodeExtensions {
         };
         // Of two versions of one extension, the newer one starts.
         let mut found = installed_extensions(entries);
+        found.retain(|(_, manifest)| !self.disabled.contains(&manifest.id().key()));
         found.sort_by(|(_, a), (_, b)| {
             compare_versions(&b.version, &a.version).then_with(|| a.id().key().cmp(&b.id().key()))
         });
@@ -786,6 +983,11 @@ mod tests {
                 &Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../../../native-osscode-host/fixtures/hello-world"),
                 &extensions_dir().join("native-osscode-host.hello-world-0.0.1"),
+            );
+            copy_dir(
+                &Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../../native-osscode-host/fixtures/declarative-theme"),
+                &extensions_dir().join("native-osscode-host.declarative-theme-0.0.1"),
             );
         });
         // The extensions' runtimes are real processes: the test's executor
@@ -1331,5 +1533,133 @@ mod tests {
             workspace.has_notification(&NotificationId::named("vscode-install-progress".into()))
         }));
         assert!(!extensions_dir().join("codoxa-test.runner-3.0.0").exists());
+    }
+
+    #[gpui::test]
+    async fn the_manager_lists_what_is_installed(cx: &mut TestAppContext) {
+        let (_, extensions) = install_and_init(cx);
+        let entries = cx.update(|cx| extensions.read(cx).entries());
+        let hello = entries
+            .iter()
+            .find(|entry| entry.key == "native-osscode-host.hello-world")
+            .expect("hello world is listed");
+        assert_eq!(hello.kind, "runs code");
+        assert!(hello.contributes.iter().any(|line| line.ends_with(" commands")), "{:?}", hello.contributes);
+        let theme = entries
+            .iter()
+            .find(|entry| entry.key == "native-osscode-host.declarative-theme")
+            .expect("the theme is listed");
+        assert_eq!(theme.kind, "declarative (no code)");
+        assert!(!theme.running);
+        assert_eq!(theme.contributes, ["1 themes"]);
+    }
+
+    #[gpui::test]
+    async fn a_disabled_extension_stays_off_across_reloads_until_enabled(cx: &mut TestAppContext) {
+        let (_, extensions) = install_and_init(cx);
+        let key = "native-osscode-host.declarative-theme";
+        let present = |cx: &mut TestAppContext| {
+            cx.update(|cx| theme::ThemeRegistry::default_global(cx).get("Native Dark").is_ok())
+        };
+        assert!(present(cx));
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, false, cx)));
+        assert!(!present(cx), "disabling removes its themes");
+        assert!(manage::load_disabled().contains(key), "and is remembered on disk");
+        cx.update(|cx| cx.dispatch_action(&ReloadExtensions));
+        assert!(!present(cx), "a reload does not bring it back");
+        let listed = cx.update(|cx| extensions.read(cx).entries());
+        assert!(!listed.iter().find(|entry| entry.key == key).unwrap().enabled);
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, true, cx)));
+        assert!(present(cx));
+        assert!(!manage::load_disabled().contains(key));
+        // Another window disabled it behind this one's back: enabling here
+        // still enables it, and does not rewrite that window's other changes.
+        std::fs::write(
+            extensions_dir().join(".disabled.json"),
+            format!(r#"["{key}", "Acme.Elsewhere"]"#),
+        )
+        .unwrap();
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, true, cx)));
+        let disabled = manage::load_disabled();
+        assert!(!disabled.contains(key));
+        assert!(disabled.contains("acme.elsewhere"), "kept, and lower-cased: {disabled:?}");
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled("acme.elsewhere", true, cx)));
+        assert!(present(cx));
+    }
+
+    #[gpui::test]
+    async fn uninstalling_removes_only_that_extension(cx: &mut TestAppContext) {
+        let (_, extensions) = install_and_init(cx);
+        let doomed = extensions_dir().join("acme.doomed-0.1.0");
+        std::fs::create_dir_all(&doomed).unwrap();
+        std::fs::write(
+            doomed.join("package.json"),
+            r#"{ "name": "doomed", "publisher": "acme", "version": "0.1.0", "engines": { "vscode": "^1.80.0" } }"#,
+        )
+        .unwrap();
+        assert!(cx.update(|cx| extensions.read(cx).installed_keys()).contains("acme.doomed"));
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.uninstall("acme.doomed", cx)));
+        assert!(!doomed.exists());
+        let keys = cx.update(|cx| extensions.read(cx).installed_keys());
+        assert!(!keys.contains("acme.doomed"));
+        assert!(keys.contains("native-osscode-host.hello-world"), "the others stay");
+    }
+
+    #[test]
+    fn a_damaged_or_oversized_disabled_list_means_nothing_is_disabled() {
+        let directory = std::env::temp_dir().join(format!("codoxa-disabled-{}", std::process::id()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let file = directory.join(".disabled.json");
+        std::fs::write(&file, r#"["a.b", "c.d"]"#).unwrap();
+        assert_eq!(manage::read_disabled(&file).len(), 2);
+        std::fs::write(&file, "{ not json").unwrap();
+        assert!(manage::read_disabled(&file).is_empty());
+        std::fs::write(&file, vec![b' '; 2 * 1024 * 1024]).unwrap();
+        assert!(manage::read_disabled(&file).is_empty());
+        assert!(manage::read_disabled(&directory).is_empty(), "a folder is not a list");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    fn write_extension(directory: &Path, name: &str, version: &str) {
+        std::fs::create_dir_all(directory).unwrap();
+        std::fs::write(
+            directory.join("package.json"),
+            format!(
+                r#"{{ "name": "{name}", "publisher": "acme", "version": "{version}", "engines": {{ "vscode": "^1.80.0" }} }}"#
+            ),
+        )
+        .unwrap();
+    }
+
+    #[gpui::test]
+    async fn uninstalling_removes_every_version_and_never_follows_a_link(cx: &mut TestAppContext) {
+        let (_, extensions) = install_and_init(cx);
+        let root = extensions_dir();
+        write_extension(&root.join("acme.twice-0.1.0"), "twice", "0.1.0");
+        write_extension(&root.join("acme.twice-0.2.0"), "twice", "0.2.0");
+        // A link out of the extensions folder, to a real extension elsewhere.
+        let outside = std::env::temp_dir().join(format!("codoxa-outside-{}", std::process::id()));
+        write_extension(&outside, "twice", "0.3.0");
+        std::os::unix::fs::symlink(&outside, root.join("acme.twice-0.3.0")).unwrap();
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.uninstall("acme.twice", cx)));
+        assert!(!root.join("acme.twice-0.1.0").exists());
+        assert!(!root.join("acme.twice-0.2.0").exists());
+        assert!(outside.join("package.json").exists(), "the link's target is untouched");
+        std::fs::remove_file(root.join("acme.twice-0.3.0")).ok();
+        std::fs::remove_dir_all(&outside).ok();
+    }
+
+    #[test]
+    fn what_a_manifest_says_is_shown_as_one_bounded_line() {
+        assert_eq!(manage::sanitize("Evil\nName\u{202E}"), "Evil Name");
+        let long = "x".repeat(500);
+        assert_eq!(manage::sanitize(&long).chars().count(), 81);
+        assert_eq!(manage::sanitize("   "), "");
+    }
+
+    #[test]
+    fn the_resident_memory_of_a_process_is_read_in_mib() {
+        assert!(manage::resident_mib(std::process::id()).is_some_and(|mib| mib > 0));
+        assert_eq!(manage::resident_mib(u32::MAX), None);
     }
 }
