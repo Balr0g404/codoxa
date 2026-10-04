@@ -63,13 +63,16 @@ actions!(
         /// Reloads the VS Code extensions installed on disk.
         ReloadExtensions,
         /// Searches Open VSX and installs a VS Code extension.
-        InstallExtension
+        InstallExtension,
+        /// Formats the file with a formatter from an installed VS Code extension.
+        FormatDocument
     ]
 );
 
+mod format;
 mod themes;
 
-struct GlobalVsCodeExtensions(Entity<VsCodeExtensions>);
+pub(crate) struct GlobalVsCodeExtensions(pub(crate) Entity<VsCodeExtensions>);
 
 impl Global for GlobalVsCodeExtensions {}
 
@@ -184,6 +187,9 @@ pub fn init(cx: &mut App) {
     let extensions = start_extensions(cx);
     cx.set_global(GlobalVsCodeExtensions(extensions));
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
+        workspace.register_action(|workspace, _: &FormatDocument, window, cx| {
+            format::run(workspace, window, cx)
+        });
         workspace.register_action(|workspace, _: &InstallExtension, window, cx| {
             let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
             match open_vsx(cx) {
@@ -346,6 +352,17 @@ impl VsCodeExtensions {
                     command: command.command.as_str().into(),
                 }
                 .boxed_clone(),
+            })
+            .collect()
+    }
+
+    /// The running extensions, as formatting needs them.
+    pub(crate) fn formatters(&self) -> Vec<format::Formatter> {
+        self.running
+            .iter()
+            .map(|running| format::Formatter {
+                host: running.host.clone(),
+                activation: running.activation.clone(),
             })
             .collect()
     }
@@ -650,7 +667,7 @@ enum ToastSlot {
     Progress,
 }
 
-fn show_message(cx: &mut App, severity: MessageSeverity, message: String) {
+pub(crate) fn show_message(cx: &mut App, severity: MessageSeverity, message: String) {
     show_toast(cx, severity, message, ToastSlot::Adapter);
 }
 

@@ -11491,11 +11491,13 @@ name = "native_vscode_zed"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "clock",
  "command_palette_hooks",
  "editor",
  "futures 0.3.34",
  "gpui",
  "http_client",
+ "language",
  "log",
  "menu",
  "native-osscode-api",
@@ -11506,6 +11508,7 @@ dependencies = [
  "native-osscode-runtime",
  "native-osscode-theme",
  "native-osscode-vsix",
+ "native-osscode-workspace",
  "paths",
  "picker",
  "project",
