@@ -22,6 +22,12 @@ BUILD_MEMORY ?= 18G
 BUILD_MAX ?= 24G
 JOBS ?= 10
 LIMIT := $(if $(and $(BUILD_MEMORY),$(shell command -v systemd-run 2>/dev/null)),systemd-run --user --scope -q -p MemoryHigh=$(BUILD_MEMORY) -p MemoryMax=$(BUILD_MAX) --,)
+# The editor and everything it starts (rust-analyzer on a big workspace, language
+# servers, extension runtimes) share one memory budget too. Over RUN_MEMORY the
+# kernel slows them; over RUN_MAX Codoxa alone is killed, not the terminal.
+RUN_MEMORY ?= 10G
+RUN_MAX ?= 14G
+RUN_LIMIT := $(if $(and $(RUN_MEMORY),$(shell command -v systemd-run 2>/dev/null)),systemd-run --user --scope -q -p MemoryHigh=$(RUN_MEMORY) -p MemoryMax=$(RUN_MAX) --,)
 CARGO ?= $(LIMIT) cargo
 export CARGO_BUILD_JOBS ?= $(JOBS)
 # Codoxa's own build folder: ~/.cargo/config.toml shares one between every Rust
@@ -66,7 +72,7 @@ uninstall-demo: ## Remove the Hello World extension from DATA_DIR
 
 run: build install-demo ## Build and start Codoxa (try: command palette > "Hello World: Say Hello")
 	CODOXA_VSCODE_RUNTIMES_DIR=$(HOST_DIR)/runtimes RUST_LOG=$(RUST_LOG) \
-		$(ZED) --user-data-dir $(DATA_DIR) $(PROJECT)
+		$(RUN_LIMIT) $(ZED) --user-data-dir $(DATA_DIR) $(PROJECT)
 
 check: ## Type-check the adapter and the palette hook
 	$(CARGO) check -p native_vscode_zed -p command_palette
