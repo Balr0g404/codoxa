@@ -24,7 +24,13 @@ JOBS ?= 10
 LIMIT := $(if $(and $(BUILD_MEMORY),$(shell command -v systemd-run 2>/dev/null)),systemd-run --user --scope -q -p MemoryHigh=$(BUILD_MEMORY) -p MemoryMax=$(BUILD_MAX) --,)
 CARGO ?= $(LIMIT) cargo
 export CARGO_BUILD_JOBS ?= $(JOBS)
-ZED := target/debug/codoxa
+# Codoxa's own build folder: ~/.cargo/config.toml shares one between every Rust
+# project, but Codoxa's rustflags differ, so each project would keep its own
+# variant of every common dependency in it. Debug information is reduced to
+# line tables (backtraces keep file and line, binaries and tests shrink).
+export CARGO_TARGET_DIR ?= $(HOME)/.cache/codoxa-target
+export CARGO_PROFILE_DEV_DEBUG ?= line-tables-only
+ZED := $(CARGO_TARGET_DIR)/debug/codoxa
 EXTENSIONS_DIR := $(DATA_DIR)/vscode-extensions
 
 .DEFAULT_GOAL := help
