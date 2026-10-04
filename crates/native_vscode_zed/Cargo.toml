@@ -1,0 +1,38 @@
+[package]
+name = "native_vscode_zed"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/native_vscode_zed.rs"
+doctest = false
+
+[dependencies]
+anyhow.workspace = true
+command_palette_hooks.workspace = true
+futures.workspace = true
+gpui.workspace = true
+log.workspace = true
+paths.workspace = true
+schemars.workspace = true
+serde.workspace = true
+util.workspace = true
+workspace.workspace = true
+
+# native-osscode-host, a sibling checkout during development (PLAN.md M15).
+# Before publishing, pin these to a git revision.
+native-osscode-api = { path = "../../../native-osscode-host/crates/native-osscode-api" }
+native-osscode-core = { path = "../../../native-osscode-host/crates/native-osscode-core" }
+native-osscode-manifest = { path = "../../../native-osscode-host/crates/native-osscode-manifest" }
+native-osscode-platform = { path = "../../../native-osscode-host/crates/native-osscode-platform" }
+native-osscode-runtime = { path = "../../../native-osscode-host/crates/native-osscode-runtime" }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+project = { workspace = true, features = ["test-support"] }
+workspace = { workspace = true, features = ["test-support"] }

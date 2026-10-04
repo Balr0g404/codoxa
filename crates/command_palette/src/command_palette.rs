@@ -12,7 +12,7 @@ use anyhow::Context as _;
 use client::parse_zed_link;
 use command_palette_hooks::{
     CommandInterceptItem, CommandInterceptResult, CommandPaletteFilter,
-    GlobalCommandPaletteInterceptor,
+    GlobalCommandPaletteInterceptor, GlobalExtensionCommands,
 };
 use command_palette_settings::CommandPaletteSettings;
 
@@ -133,6 +133,15 @@ impl CommandPalette {
                     usage: None,
                 })
             })
+            .chain(
+                GlobalExtensionCommands::collect(cx)
+                    .into_iter()
+                    .map(|command| Command {
+                        name: SharedString::from(command.name),
+                        action: command.action,
+                        usage: None,
+                    }),
+            )
             .collect();
 
         let delegate = CommandPaletteDelegate::new(
@@ -1015,6 +1024,45 @@ mod tests {
             normalize_action_query("project_panel::ToggleFocus"),
             "project panel:ToggleFocus"
         );
+    }
+
+    #[gpui::test]
+    async fn test_commands_from_extensions_are_listed_and_matched(cx: &mut TestAppContext) {
+        let app_state = init_test(cx);
+        cx.update(|cx| {
+            GlobalExtensionCommands::set(cx, |_| {
+                vec![command_palette_hooks::ExtensionCommand {
+                    name: "Greeter: Say Hello".to_string(),
+                    action: Box::new(menu::Cancel),
+                }]
+            })
+        });
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |mw, _| mw.workspace().clone());
+
+        cx.simulate_input("greeter hello");
+        cx.dispatch_action(Toggle);
+        cx.run_until_parked();
+        let palette = workspace.update(cx, |workspace, cx| {
+            workspace
+                .active_modal::<CommandPalette>(cx)
+                .unwrap()
+                .read(cx)
+                .picker
+                .clone()
+        });
+        palette.read_with(cx, |palette, _| {
+            assert!(
+                palette
+                    .delegate
+                    .commands
+                    .iter()
+                    .any(|command| command.name == "Greeter: Say Hello"),
+                "the extension's command is a candidate of the palette"
+            );
+        });
     }
 
     #[gpui::test]

@@ -1,0 +1,61 @@
+# Codoxa: build and run the editor with VS Code extension support.
+#
+# The development binary shares its application name with Zed, so `run` always
+# uses its own data directory (DATA_DIR) and never touches ~/.local/share/zed.
+
+# native-osscode-host, the sibling checkout (see crates/native_vscode_zed).
+HOST_DIR ?= $(abspath ../native-osscode-host)
+# Everything Codoxa stores while developing: database, settings, extensions.
+DATA_DIR ?= $(HOME)/.local/share/codoxa-dev
+# What to open at startup (a folder or files); empty opens an empty window.
+PROJECT ?=
+# A VS Code extension (a folder with package.json) installed by `install-demo`.
+DEMO ?= $(HOST_DIR)/fixtures/hello-world
+DEMO_NAME ?= native-osscode-host.hello-world-0.0.1
+RUST_LOG ?= info,native_vscode_zed=debug
+
+CARGO ?= cargo
+ZED := target/debug/zed
+EXTENSIONS_DIR := $(DATA_DIR)/vscode-extensions
+
+.DEFAULT_GOAL := help
+.PHONY: help preflight build run install-demo uninstall-demo check test clean-data
+
+help: ## Show this help
+	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
+	@echo
+	@echo "Variables (override with VAR=value):"
+	@echo "  HOST_DIR=$(HOST_DIR)"
+	@echo "  DATA_DIR=$(DATA_DIR)"
+	@echo "  PROJECT=$(PROJECT)"
+
+preflight: ## Check what running Codoxa with VS Code extensions needs
+	@test -f $(HOST_DIR)/runtimes/node/host.js || { echo "native-osscode-host not found in $(HOST_DIR) (set HOST_DIR=...)"; exit 1; }
+	@command -v node >/dev/null || { echo "node is not on PATH: VS Code extensions run under Node"; exit 1; }
+	@echo "host: $(HOST_DIR)"; echo "node: $$(node --version)"
+
+build: ## Build the editor (debug)
+	$(CARGO) build -p zed
+
+install-demo: preflight ## Install the Hello World extension into DATA_DIR
+	@mkdir -p $(EXTENSIONS_DIR)
+	@test -d "$(EXTENSIONS_DIR)/$(DEMO_NAME)" || cp -r "$(DEMO)" "$(EXTENSIONS_DIR)/$(DEMO_NAME)"
+	@echo "installed: $(EXTENSIONS_DIR)/$(DEMO_NAME)"
+
+uninstall-demo: ## Remove the Hello World extension from DATA_DIR
+	rm -rf "$(EXTENSIONS_DIR)/$(DEMO_NAME)"
+
+run: build install-demo ## Build and start Codoxa (try: command palette > "Hello World: Say Hello")
+	CODOXA_VSCODE_RUNTIMES_DIR=$(HOST_DIR)/runtimes RUST_LOG=$(RUST_LOG) \
+		$(ZED) --user-data-dir $(DATA_DIR) $(PROJECT)
+
+check: ## Type-check the adapter and the palette hook
+	$(CARGO) check -p native_vscode_zed -p command_palette
+
+test: preflight ## Run the adapter and palette tests (starts real Node processes)
+	CODOXA_VSCODE_RUNTIMES_DIR=$(HOST_DIR)/runtimes $(CARGO) test -p native_vscode_zed -p command_palette_hooks
+	$(CARGO) test -p command_palette test_commands_from_extensions
+
+clean-data: ## Delete DATA_DIR (the development database, settings and extensions)
+	@echo "removing $(DATA_DIR)"
+	rm -rf "$(DATA_DIR)"

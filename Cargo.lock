@@ -2086,6 +2086,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
 name = "base64-simd"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6513,6 +6519,7 @@ checksum = "b375d6465b98090a5f25b1c7703f3859783755aa9a80433b36e0379a3ec2f369"
 dependencies = [
  "crc32fast",
  "miniz_oxide",
+ "zlib-rs",
 ]
 
 [[package]]
@@ -6932,6 +6939,12 @@ name = "futures-task"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cd417de3d1d015fc3bfd2b1ea46dfc7bab72ef86f1cc7cc9c78e728b34a6d1fd"
+
+[[package]]
+name = "futures-timer"
+version = "3.0.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "af43fadb8a98512d547e37b4e92e0ced13e205c061b87b4623eff01d918d6968"
 
 [[package]]
 name = "futures-util"
@@ -11356,6 +11369,96 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-osscode-api"
+version = "0.0.1"
+dependencies = [
+ "native-osscode-languages",
+ "native-osscode-theme",
+ "native-osscode-workspace",
+]
+
+[[package]]
+name = "native-osscode-core"
+version = "0.0.1"
+dependencies = [
+ "futures 0.3.34",
+ "futures-timer",
+ "native-osscode-api",
+ "native-osscode-languages",
+ "native-osscode-manifest",
+ "native-osscode-platform",
+ "native-osscode-protocol",
+ "native-osscode-runtime",
+ "native-osscode-theme",
+ "serde_json",
+]
+
+[[package]]
+name = "native-osscode-languages"
+version = "0.0.1"
+dependencies = [
+ "native-osscode-manifest",
+ "native-osscode-theme",
+ "regex",
+ "serde_json",
+]
+
+[[package]]
+name = "native-osscode-manifest"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "native-osscode-platform"
+version = "0.0.1"
+
+[[package]]
+name = "native-osscode-protocol"
+version = "0.0.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "native-osscode-runtime"
+version = "0.0.1"
+dependencies = [
+ "native-osscode-platform",
+ "native-osscode-protocol",
+ "serde_json",
+]
+
+[[package]]
+name = "native-osscode-theme"
+version = "0.0.1"
+dependencies = [
+ "native-osscode-manifest",
+ "native-osscode-vsix",
+ "plist",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "native-osscode-vsix"
+version = "0.0.1"
+dependencies = [
+ "native-osscode-manifest",
+ "zip 8.6.0",
+]
+
+[[package]]
+name = "native-osscode-workspace"
+version = "0.0.1"
+dependencies = [
+ "serde_json",
+]
+
+[[package]]
 name = "native-tls"
 version = "0.2.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -11370,6 +11473,28 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "tempfile",
+]
+
+[[package]]
+name = "native_vscode_zed"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "command_palette_hooks",
+ "futures 0.3.34",
+ "gpui",
+ "log",
+ "native-osscode-api",
+ "native-osscode-core",
+ "native-osscode-manifest",
+ "native-osscode-platform",
+ "native-osscode-runtime",
+ "paths",
+ "project",
+ "schemars 1.0.4",
+ "serde",
+ "util",
+ "workspace",
 ]
 
 [[package]]
@@ -13748,13 +13873,13 @@ dependencies = [
 
 [[package]]
 name = "plist"
-version = "1.10.0"
+version = "1.10.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7da1d65da6dd5d1e44199ac0f58712d241c0f439f80adea8924d832384087f85"
+checksum = "2896bade328c13f7042a297ea5ac5b0951f6cf989dea5f32c2fd98da398195cb"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "indexmap 2.14.0",
- "quick-xml 0.41.0",
+ "quick-xml 0.42.0",
  "serde",
  "time",
 ]
@@ -14661,6 +14786,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "quick-xml"
+version = "0.42.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "41b1177fdf999d2321d3fb46ff47159d9c1fb9ad66a4879f8c50a0b504615e9b"
+dependencies = [
+ "memchr",
+]
+
+[[package]]
 name = "quinn"
 version = "0.11.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -15169,9 +15303,9 @@ dependencies = [
 
 [[package]]
 name = "regex"
-version = "1.12.3"
+version = "1.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e10754a14b9137dd7b1e3e5b0493cc9171fdd105e0ab477f51b72e7f3ac0e276"
+checksum = "f020237b6c8eed93db2e2cb53c00c60a8e1bc73da7d073199a1180401450218d"
 dependencies = [
  "aho-corasick",
  "memchr",
@@ -19515,6 +19649,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "typed-path"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e28f89b80c87b8fb0cf04ab448d5dd0dd0ade2f8891bae878de66a75a28600e"
+
+[[package]]
 name = "typeid"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -20901,7 +21041,7 @@ dependencies = [
  "reqwest 0.12.24",
  "scratch",
  "semver",
- "zip",
+ "zip 0.6.6",
 ]
 
 [[package]]
@@ -22892,6 +23032,7 @@ dependencies = [
  "migrator",
  "mimalloc",
  "miniprofiler_ui",
+ "native_vscode_zed",
  "node_runtime",
  "notifications",
  "onboarding",
@@ -23325,6 +23466,25 @@ dependencies = [
  "time",
  "zstd 0.11.2+zstd.1.5.2",
 ]
+
+[[package]]
+name = "zip"
+version = "8.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2d04a6b5381502aa6087c94c669499eb1602eb9c5e8198e534de571f7154809b"
+dependencies = [
+ "crc32fast",
+ "flate2",
+ "indexmap 2.14.0",
+ "memchr",
+ "typed-path",
+]
+
+[[package]]
+name = "zlib-rs"
+version = "0.5.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "40990edd51aae2c2b6907af74ffb635029d5788228222c4bb811e9351c0caad3"
 
 [[package]]
 name = "zlog"

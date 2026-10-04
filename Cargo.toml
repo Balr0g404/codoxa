@@ -146,6 +146,7 @@ members = [
     "crates/miniprofiler_ui",
     "crates/mistral",
     "crates/multi_buffer",
+    "crates/native_vscode_zed",
     "crates/net",
     "crates/node_runtime",
     "crates/notifications",
@@ -418,6 +419,7 @@ migrator = { path = "crates/migrator" }
 miniprofiler_ui = { path = "crates/miniprofiler_ui" }
 mistral = { path = "crates/mistral" }
 multi_buffer = { path = "crates/multi_buffer" }
+native_vscode_zed = { path = "crates/native_vscode_zed" }
 net = { path = "crates/net" }
 node_runtime = { path = "crates/node_runtime" }
 notifications = { path = "crates/notifications" }

@@ -151,3 +151,33 @@ impl GlobalCommandPaletteInterceptor {
         Some(handler(query, workspace, cx))
     }
 }
+
+/// A command that comes from outside the action registry (a VS Code
+/// extension's `contributes.commands`, say): it is listed in the command
+/// palette and matched like any action.
+pub struct ExtensionCommand {
+    /// The name shown in the palette.
+    pub name: String,
+    /// The action run when it is chosen.
+    pub action: Box<dyn Action>,
+}
+
+/// Provides the commands extensions contribute, each time the palette opens.
+#[derive(Clone)]
+pub struct GlobalExtensionCommands(Rc<dyn Fn(&App) -> Vec<ExtensionCommand>>);
+
+impl Global for GlobalExtensionCommands {}
+
+impl GlobalExtensionCommands {
+    /// Sets the provider, replacing the previous one.
+    pub fn set(cx: &mut App, provider: impl Fn(&App) -> Vec<ExtensionCommand> + 'static) {
+        cx.set_global(Self(Rc::new(provider)));
+    }
+
+    /// The commands extensions contribute now; none without a provider.
+    pub fn collect(cx: &App) -> Vec<ExtensionCommand> {
+        cx.try_global::<Self>()
+            .map(|provider| (provider.0)(cx))
+            .unwrap_or_default()
+    }
+}
