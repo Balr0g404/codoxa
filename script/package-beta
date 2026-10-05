@@ -7,7 +7,8 @@
 #   SKIP_BUILD=1 script/package-beta   # pack what is already built
 #
 # Variables: HOST_DIR (native-osscode-host checkout, default ../native-osscode-host),
-# CARGO_TARGET_DIR, HOST_TARGET_DIR, JOBS, BUILD_MEMORY, VERSION, OUT_DIR.
+# CARGO_TARGET_DIR, HOST_TARGET_DIR, JOBS, BUILD_MEMORY, VERSION, OUT_DIR,
+# MAX_GLIBC (fails when a binary needs a newer glibc: see script/package-beta-container).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -63,6 +64,19 @@ find "$STAGE/runtimes" \( -name node_modules -o -name '*.test.*' \) -prune -exec
 cp LICENSE-GPL "$STAGE/" 2>/dev/null || true
 cp docs/beta/README-BETA.md "$STAGE/README-BETA.md"
 sed -i "s/@VERSION@/$VERSION/g" "$STAGE/README-BETA.md"
+
+# The oldest glibc the binaries run on: the highest version they ask for.
+glibc_floor() {
+  objdump -T "$1" 2>/dev/null | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -1
+}
+for binary in "$STAGE/bin/codoxa" "$STAGE/bin/native-osscode-lsp"; do
+  floor=$(glibc_floor "$binary")
+  echo "$(basename "$binary") needs glibc ${floor:-?} or newer"
+  if [ -n "${MAX_GLIBC:-}" ] && [ -n "$floor" ] && [ "$(printf '%s\n%s\n' "$floor" "$MAX_GLIBC" | sort -V | tail -1)" != "$MAX_GLIBC" ]; then
+    echo "error: $(basename "$binary") needs glibc $floor, more than the glibc $MAX_GLIBC it must run on" >&2
+    exit 1
+  fi
+done
 
 tar -C "$OUT_DIR" -czf "$OUT_DIR/$NAME.tar.gz" "$NAME"
 (cd "$OUT_DIR" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256")

@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Builds the beta package (script/package-beta) in a container with an older
+# glibc, so that it starts on the testers' distribution (Fedora 42+ by default).
+#
+#   script/package-beta-container
+#
+# Variables: BASE (container image, default fedora:42), HOST_DIR (the
+# native-osscode-host checkout), CACHE_DIR (cargo and build cache, default
+# ~/.cache/codoxa-beta-container), BUILD_MEMORY (default 22g), JOBS (default 10),
+# MAX_GLIBC (the oldest glibc the package must run on, default 2.41).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+BASE=${BASE:-fedora:42}
+IMAGE=${IMAGE:-codoxa-beta-builder:$(echo "$BASE" | tr ':/' '--')}
+HOST_DIR=${HOST_DIR:-$(cd ../native-osscode-host && pwd)}
+CACHE_DIR=${CACHE_DIR:-$HOME/.cache/codoxa-beta-container}
+BUILD_MEMORY=${BUILD_MEMORY:-22g}
+JOBS=${JOBS:-10}
+MAX_GLIBC=${MAX_GLIBC:-2.41}
+
+command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
+[ -f "$HOST_DIR/runtimes/node/host.js" ] || { echo "native-osscode-host not found in $HOST_DIR (set HOST_DIR=...)" >&2; exit 1; }
+
+docker build -t "$IMAGE" --build-arg "BASE=$BASE" -f script/beta/Dockerfile script
+mkdir -p "$CACHE_DIR/home" "$CACHE_DIR/cargo" dist
+
+# The sources are mounted where the build expects them: the host is the
+# editor's sibling (crates/native_vscode_zed depends on ../../../native-osscode-host).
+# The memory limit is the container's: when it is reached, the build stops,
+# not the rest of the machine.
+docker run --rm \
+  --user "$(id -u):$(id -g)" \
+  --memory "$BUILD_MEMORY" --memory-swap "$BUILD_MEMORY" \
+  -v "$PWD:/src/codoxa" \
+  -v "$HOST_DIR:/src/native-osscode-host" \
+  -v "$CACHE_DIR:/cache" \
+  -e HOME=/cache/home \
+  -e CARGO_HOME=/cache/cargo \
+  -e CARGO_TARGET_DIR=/cache/codoxa-target \
+  -e HOST_TARGET_DIR=/cache/host-target \
+  -e BUILD_MEMORY= \
+  -e JOBS="$JOBS" \
+  -e MAX_GLIBC="$MAX_GLIBC" \
+  -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e 'GIT_CONFIG_VALUE_0=*' \
+  "$IMAGE" script/package-beta
