@@ -33,7 +33,8 @@ mkdir -p "$CACHE_DIR/home" "$CACHE_DIR/cargo" dist
 # reused for another.
 # The memory limit is the container's: when it is reached, the build stops,
 # not the rest of the machine.
-docker run --rm \
+docker rm -f codoxa-beta-build >/dev/null 2>&1 || true
+docker run --rm --name codoxa-beta-build \
   --user "$(id -u):$(id -g)" \
   --memory "$BUILD_MEMORY" --memory-swap "$BUILD_MEMORY" \
   -v "$PWD:/src/codoxa" \
