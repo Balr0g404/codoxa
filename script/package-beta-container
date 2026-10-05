@@ -1,23 +1,25 @@
 #!/usr/bin/env bash
 # Builds the beta package (script/package-beta) in a container with an older
-# glibc, so that it starts on the testers' distribution (Fedora 42+ by default).
+# glibc, so that it starts on current Debian, Ubuntu and Fedora (Ubuntu 22.04
+# image, glibc 2.35, by default).
 #
 #   script/package-beta-container
 #
-# Variables: BASE (container image, default fedora:42), HOST_DIR (the
+# Variables: BASE (container image, default ubuntu:22.04), HOST_DIR (the
 # native-osscode-host checkout), CACHE_DIR (cargo and build cache, default
 # ~/.cache/codoxa-beta-container), BUILD_MEMORY (default 22g), JOBS (default 10),
-# MAX_GLIBC (the oldest glibc the package must run on, default 2.41).
+# MAX_GLIBC (the oldest glibc the package must run on, default 2.35).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-BASE=${BASE:-fedora:42}
-IMAGE=${IMAGE:-codoxa-beta-builder:$(echo "$BASE" | tr ':/' '--')}
+BASE=${BASE:-ubuntu:22.04}
+TAG=$(echo "$BASE" | tr ':/' '--')
+IMAGE=${IMAGE:-codoxa-beta-builder:$TAG}
 HOST_DIR=${HOST_DIR:-$(cd ../native-osscode-host && pwd)}
 CACHE_DIR=${CACHE_DIR:-$HOME/.cache/codoxa-beta-container}
 BUILD_MEMORY=${BUILD_MEMORY:-22g}
 JOBS=${JOBS:-10}
-MAX_GLIBC=${MAX_GLIBC:-2.41}
+MAX_GLIBC=${MAX_GLIBC:-2.35}
 
 command -v docker >/dev/null || { echo "docker is required" >&2; exit 1; }
 [ -f "$HOST_DIR/runtimes/node/host.js" ] || { echo "native-osscode-host not found in $HOST_DIR (set HOST_DIR=...)" >&2; exit 1; }
@@ -27,6 +29,8 @@ mkdir -p "$CACHE_DIR/home" "$CACHE_DIR/cargo" dist
 
 # The sources are mounted where the build expects them: the host is the
 # editor's sibling (crates/native_vscode_zed depends on ../../../native-osscode-host).
+# Build folders are per image: what was compiled against one glibc must not be
+# reused for another.
 # The memory limit is the container's: when it is reached, the build stops,
 # not the rest of the machine.
 docker run --rm \
@@ -37,8 +41,8 @@ docker run --rm \
   -v "$CACHE_DIR:/cache" \
   -e HOME=/cache/home \
   -e CARGO_HOME=/cache/cargo \
-  -e CARGO_TARGET_DIR=/cache/codoxa-target \
-  -e HOST_TARGET_DIR=/cache/host-target \
+  -e CARGO_TARGET_DIR="/cache/target-$TAG/codoxa" \
+  -e HOST_TARGET_DIR="/cache/target-$TAG/host" \
   -e BUILD_MEMORY= \
   -e JOBS="$JOBS" \
   -e MAX_GLIBC="$MAX_GLIBC" \

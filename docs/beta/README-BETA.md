@@ -5,8 +5,13 @@ formatters (Prettier), language features, installed from Open VSX.
 
 ## What you need
 
-- Linux x86_64 with a recent graphics stack (Vulkan or OpenGL, Wayland or X11).
-- **Node.js 20 or newer on your PATH** (`node --version`): VS Code extensions run in it.
+- Linux x86_64 with glibc 2.35 or newer: Ubuntu 22.04 and later, Debian 12 and
+  later, Fedora 36 and later (`ldd --version` shows the glibc).
+- A recent graphics stack (Vulkan or OpenGL, Wayland or X11). On Fedora:
+  `sudo dnf install vulkan-loader mesa-vulkan-drivers libxkbcommon-x11 alsa-lib`;
+  on Debian or Ubuntu: `sudo apt install libvulkan1 mesa-vulkan-drivers libxkbcommon-x11-0 libasound2`.
+- **Node.js 20 or newer on your PATH** (`node --version`): VS Code extensions run in it
+  (`sudo dnf install nodejs`, or `sudo apt install nodejs` if your release has 20+).
 
 ## Start it
 

@@ -1,11 +1,14 @@
 # The image Codoxa's beta package is built in: an older glibc than the
 # developer machine's, so that the binary starts on the distributions testers
-# use. Fedora 42 (glibc 2.41) by default; the package then runs on Fedora 42
-# and later, and on any system with glibc 2.41 or newer.
+# use. Ubuntu 22.04 (glibc 2.35) by default, the oldest system still supported
+# among Debian, Ubuntu and Fedora: the package then runs on Ubuntu 22.04 and
+# later, Debian 12 and later, Fedora 36 and later, and any system with glibc
+# 2.35 or newer. (BASE=fedora:42 builds for glibc 2.41 and newer only.)
 #
 #   docker build -t codoxa-beta-builder -f script/beta/Dockerfile script
-ARG BASE=fedora:42
+ARG BASE=ubuntu:22.04
 FROM ${BASE}
+ENV DEBIAN_FRONTEND=noninteractive
 
 # The dependencies the repository itself lists for each distribution; the
 # last step (rustup) is replaced below, with a fixed toolchain.
