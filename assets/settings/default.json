@@ -1697,10 +1697,11 @@
   "word_diff_enabled": true,
   // Control what info is collected by Codoxa.
   "telemetry": {
-    // Send debug info like crash reports.
-    "diagnostics": true,
+    // Send debug info like crash reports. Off by default in Codoxa: the
+    // endpoints are Zed Industries' servers.
+    "diagnostics": false,
     // Send anonymized usage data like what languages you're using Codoxa with.
-    "metrics": true,
+    "metrics": false,
     // Allow sending requests to Anthropic models that cannot be offered with
     // Zero Data Retention
     "anthropic_retention": false,
