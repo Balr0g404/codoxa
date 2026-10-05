@@ -15,16 +15,9 @@ ENV DEBIAN_FRONTEND=noninteractive
 COPY linux /tmp/script-linux
 RUN sed -i 's|^  which rustup.*$|  true|' /tmp/script-linux && bash /tmp/script-linux && rm /tmp/script-linux
 
-# WebRTC (livekit) is C++20 and needs GCC 12 or newer: Ubuntu 22.04's default
-# GCC 11 rejects it. On Debian-based images, GCC 12 becomes `gcc`, `g++`, `cc`
-# and `c++` (still the system's glibc and libstdc++ 12).
-RUN if command -v apt-get >/dev/null; then \
-      apt-get update && apt-get install -y gcc-12 g++-12 \
-      && for tool in gcc g++ cc c++; do \
-           update-alternatives --install /usr/bin/$tool $tool /usr/bin/$( [ $tool = gcc -o $tool = cc ] && echo gcc-12 || echo g++-12 ) 200; \
-         done \
-      && rm -rf /var/lib/apt/lists/*; \
-    fi
+# Like Zed's own CI: WebRTC (livekit) is built with clang, not with the
+# system's GCC (Ubuntu 22.04's GCC 11 and GCC 12 reject it).
+ENV CC=clang CXX=clang++
 
 # The Rust toolchain of rust-toolchain.toml, installed for everyone (the build
 # runs as the developer's own user, with a cache folder of its own).

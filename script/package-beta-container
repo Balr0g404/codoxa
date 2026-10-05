@@ -41,6 +41,7 @@ docker run --rm --name codoxa-beta-build \
   -v "$HOST_DIR:/src/native-osscode-host" \
   -v "$CACHE_DIR:/cache" \
   -e HOME=/cache/home \
+  -e CC=clang -e CXX=clang++ \
   -e CARGO_HOME=/cache/cargo \
   -e CARGO_TARGET_DIR="/cache/target-$TAG/codoxa" \
   -e HOST_TARGET_DIR="/cache/target-$TAG/host" \
