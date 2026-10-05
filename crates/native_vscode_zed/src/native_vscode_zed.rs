@@ -35,8 +35,11 @@ use gpui::{
     Action, App, AppContext as _, AsyncApp, Context, ElementId, Entity, Global, SharedString, Task,
     WeakEntity, actions,
 };
-use native_osscode_api::{CommandHost, EditorHost, MessageSeverity, WindowHost};
+use native_osscode_api::workspace::Uri;
+use native_osscode_api::workspace::language::Diagnostic;
+use native_osscode_api::{CommandHost, EditorHost, LanguageHost, MessageSeverity, WindowHost};
 use native_osscode_core::{ExtensionHost, HostReply, Notifications};
+use native_osscode_lsp::Hub;
 use native_osscode_manifest::{ActivationEvent, CommandContribution, Manifest, ProductVersion};
 use native_osscode_platform::NativePlatform;
 use native_osscode_registry::{
@@ -71,6 +74,7 @@ actions!(
     ]
 );
 
+mod bridge;
 mod format;
 mod manage;
 mod themes;
@@ -99,11 +103,21 @@ struct Running {
     activation: Arc<Mutex<()>>,
     /// Dropped with the extension: they stop applying what it does.
     _tasks: Vec<Task<()>>,
+    /// Where its language features are served to the language servers.
+    hub: Arc<Hub>,
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.hub.remove_host_of(&self.id, &self.host);
+    }
 }
 
 #[derive(Default)]
 struct VsCodeExtensions {
     running: Vec<Running>,
+    /// The running extensions' language features, for the language servers.
+    hub: Arc<Hub>,
     /// The names of the themes each extension (`publisher.name`) contributed.
     themes: std::collections::HashMap<String, Vec<SharedString>>,
     /// Lower-cased `publisher.name` of the extensions the person disabled.
@@ -195,11 +209,15 @@ fn runtimes_dir() -> Option<PathBuf> {
     if let Some(dir) = std::env::var_os("CODOXA_VSCODE_RUNTIMES_DIR") {
         return Some(PathBuf::from(dir));
     }
-    let beside_executable = std::env::current_exe()
-        .ok()
-        .and_then(|executable| Some(executable.parent()?.join("runtimes")));
-    if let Some(dir) = beside_executable.filter(|dir| dir.join("node").join("host.js").is_file()) {
-        return Some(dir);
+    // In an installation: `bin/runtimes`, or `runtimes` beside `bin`.
+    let installation = std::env::current_exe().ok().and_then(|executable| {
+        let bin = executable.parent()?.to_path_buf();
+        [bin.join("runtimes"), bin.parent()?.join("runtimes")]
+            .into_iter()
+            .find(|dir| dir.join("node").join("host.js").is_file())
+    });
+    if installation.is_some() {
+        return installation;
     }
     #[cfg(debug_assertions)]
     {
@@ -211,9 +229,11 @@ fn runtimes_dir() -> Option<PathBuf> {
     None
 }
 
-pub fn init(cx: &mut App) {
+pub fn init(languages: Arc<language::LanguageRegistry>, cx: &mut App) {
     let extensions = start_extensions(cx);
+    let hub = extensions.read(cx).hub.clone();
     cx.set_global(GlobalVsCodeExtensions(extensions));
+    start_language_server(languages, hub, cx);
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
         workspace.register_action(|workspace, _: &FormatDocument, window, cx| {
             format::run(workspace, window, cx)
@@ -239,6 +259,29 @@ pub fn init(cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// Every language gets the language server that serves the extensions' language
+/// features; without the relay program or the socket there is none, and the
+/// extensions still serve commands, themes and Format Document.
+fn start_language_server(languages: Arc<language::LanguageRegistry>, hub: Arc<Hub>, cx: &mut App) {
+    let Some(relay) = bridge::relay_binary() else {
+        log::info!("no native-osscode-lsp next to Codoxa (or in CODOXA_VSCODE_LSP_BIN): no VS Code language server");
+        return;
+    };
+    match bridge::serve(hub) {
+        Ok(socket) => {
+            let to_remove = socket.clone();
+            cx.on_app_quit(move |_| {
+                std::fs::remove_file(&to_remove).ok();
+                async {}
+            })
+            .detach();
+            let adapter = Arc::new(bridge::VsCodeBridge::new(relay, socket));
+            bridge::register_everywhere(languages, adapter, cx);
+        }
+        Err(error) => log::error!("the VS Code language server socket: {error:#}"),
+    }
 }
 
 /// The registry extensions are installed from: Open VSX, or the one
@@ -388,6 +431,10 @@ impl VsCodeExtensions {
                 .boxed_clone(),
             })
             .collect()
+    }
+
+    pub(crate) fn hub(&self) -> &Arc<Hub> {
+        &self.hub
     }
 
     /// The running extensions, as formatting needs them.
@@ -713,9 +760,19 @@ impl VsCodeExtensions {
         let drain = cx.spawn({
             let host = Arc::downgrade(&host);
             let id = id.clone();
-            async move |this, cx| drain(this, generation, host, notifications, id, cx.clone()).await
+            let hub = self.hub.clone();
+            async move |this, cx| drain(this, generation, host, notifications, id, hub, cx.clone()).await
         });
 
+        self.hub.add_host(
+            &id,
+            host.clone(),
+            manifest
+                .commands
+                .iter()
+                .map(|command| command.command.clone())
+                .collect(),
+        );
         self.running.push(Running {
             generation,
             id,
@@ -723,6 +780,7 @@ impl VsCodeExtensions {
             commands: manifest.commands,
             activation,
             _tasks: vec![startup, drain],
+            hub: self.hub.clone(),
         });
         Ok(())
     }
@@ -781,6 +839,7 @@ async fn drain(
     host: Weak<ExtensionHost>,
     mut notifications: Notifications,
     id: String,
+    hub: Arc<Hub>,
     cx: AsyncApp,
 ) {
     let editor = ZedEditor {
@@ -788,6 +847,7 @@ async fn drain(
         extension: id.clone(),
         next_toast: Cell::new(0),
         registered: RefCell::new(Vec::new()),
+        hub,
     };
     let mut applied = 0;
     while let Some(notification) = notifications.next().await {
@@ -825,6 +885,7 @@ struct ZedEditor {
     next_toast: Cell<usize>,
     /// Commands the extension registered with `commands.registerCommand`.
     registered: RefCell<Vec<String>>,
+    hub: Arc<Hub>,
 }
 
 impl EditorHost for ZedEditor {
@@ -835,11 +896,26 @@ impl EditorHost for ZedEditor {
     fn window(&self) -> &dyn WindowHost {
         self
     }
+
+    fn languages(&self) -> &dyn LanguageHost {
+        self
+    }
+}
+
+impl LanguageHost for ZedEditor {
+    fn set_diagnostics(&self, collection: &str, uri: &Uri, diagnostics: &[Diagnostic]) {
+        self.hub.set_diagnostics(&self.extension, collection, uri, diagnostics);
+    }
+
+    fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>) {
+        self.hub.clear_diagnostics(&self.extension, collection, uri);
+    }
 }
 
 impl CommandHost for ZedEditor {
     fn register_command(&self, command: &str) {
         self.registered.borrow_mut().push(command.to_owned());
+        self.hub.register_command(&self.extension, command);
     }
 }
 
@@ -998,7 +1074,7 @@ mod tests {
             settings::init(cx);
             editor::init(cx);
             workspace::init(app_state.clone(), cx);
-            init(cx);
+            init(Arc::new(language::LanguageRegistry::test(cx.background_executor().clone())), cx);
             let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
             (app_state, extensions)
         })
@@ -1661,5 +1737,20 @@ mod tests {
     fn the_resident_memory_of_a_process_is_read_in_mib() {
         assert!(manage::resident_mib(std::process::id()).is_some_and(|mib| mib > 0));
         assert_eq!(manage::resident_mib(u32::MAX), None);
+    }
+
+    #[gpui::test]
+    async fn running_extensions_are_served_to_language_servers_until_they_stop(cx: &mut TestAppContext) {
+        let (_, extensions) = install_and_init(cx);
+        let hub = cx.update(|cx| extensions.read(cx).hub().clone());
+        assert!(hub.host_ids().contains(&"native-osscode-host.hello-world".to_string()), "{:?}", hub.host_ids());
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| extensions.set_enabled("native-osscode-host.hello-world", false, cx))
+        });
+        assert!(!hub.host_ids().contains(&"native-osscode-host.hello-world".to_string()));
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| extensions.set_enabled("native-osscode-host.hello-world", true, cx))
+        });
+        assert!(hub.host_ids().contains(&"native-osscode-host.hello-world".to_string()));
     }
 }

@@ -675,7 +675,7 @@ fn main() {
             cx.background_executor().clone(),
         );
         command_palette::init(cx);
-    native_vscode_zed::init(cx);
+    native_vscode_zed::init(app_state.languages.clone(), cx);
         let copilot_chat_configuration = copilot_chat::CopilotChatConfiguration {
             enterprise_uri: settings::CopilotSettings::get_global(cx)
                 .enterprise_uri

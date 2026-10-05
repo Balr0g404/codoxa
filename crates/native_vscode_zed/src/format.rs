@@ -87,20 +87,42 @@ struct Document {
     version: clock::Global,
     options: FormattingOptions,
     folders: Vec<WorkspaceFolder>,
+    /// A language server session has this document open in the runtimes:
+    /// formatting uses it as it is, and does not close it afterwards.
+    already_open: bool,
 }
 
+/// Language names whose VS Code id is not the name in lower case.
+pub(crate) const SPECIAL_LANGUAGE_IDS: &[(&str, &str)] = &[
+    ("TSX", "typescriptreact"),
+    ("JSX", "javascriptreact"),
+    ("JSONC", "jsonc"),
+    ("Shell Script", "shellscript"),
+    ("C++", "cpp"),
+    ("C#", "csharp"),
+    ("Plain Text", "plaintext"),
+];
+
 /// The VS Code language id for a Codoxa language name: the name, lower-cased,
-/// except where VS Code says otherwise.
+/// except where VS Code says otherwise. The language server sends the same ids
+/// (see `VsCodeBridge::language_ids`).
 pub(crate) fn language_id(name: &str) -> String {
-    match name {
-        "TSX" => "typescriptreact".into(),
-        "JSX" => "javascriptreact".into(),
-        "JSONC" => "jsonc".into(),
-        "Shell Script" => "shellscript".into(),
-        "C++" => "cpp".into(),
-        "C#" => "csharp".into(),
-        "Plain Text" => "plaintext".into(),
-        other => other.to_lowercase(),
+    SPECIAL_LANGUAGE_IDS
+        .iter()
+        .find(|(special, _)| *special == name)
+        .map_or_else(|| name.to_lowercase(), |(_, id)| (*id).to_string())
+}
+
+/// Whether the runtimes' copy of a document a language server has open is
+/// the buffer's text: edits are computed on the runtimes' copy and applied by
+/// position to the buffer.
+fn check_in_step(runtime_copy: Option<&str>, buffer_text: &str) -> Result<()> {
+    match runtime_copy {
+        Some(text) if text == buffer_text => Ok(()),
+        Some(_) => Err(anyhow!(
+            "the language server has not caught up with the latest edits; try again"
+        )),
+        None => Err(anyhow!("the document was closed in the language server; try again")),
     }
 }
 
@@ -160,7 +182,7 @@ pub(crate) fn run(
     let Some(buffer) = editor.read(cx).buffer().read(cx).as_singleton() else {
         return;
     };
-    let document = match snapshot(workspace, &buffer, cx) {
+    let mut document = match snapshot(workspace, &buffer, cx) {
         Ok(document) => document,
         Err(error) => {
             return crate::show_message(
@@ -177,11 +199,15 @@ pub(crate) fn run(
             "This file is already being formatted".into(),
         );
     };
-    let formatters = cx
-        .global::<crate::GlobalVsCodeExtensions>()
-        .0
-        .read(cx)
-        .formatters();
+    let extensions = cx.global::<crate::GlobalVsCodeExtensions>().0.read(cx);
+    document.already_open = extensions.hub().is_open(&document.uri);
+    if document.already_open {
+        let runtime_copy = extensions.hub().document_text(&document.uri);
+        if let Err(error) = check_in_step(runtime_copy.as_deref(), &document.text) {
+            return crate::show_message(cx, MessageSeverity::Information, format!("{error:#}"));
+        }
+    }
+    let formatters = extensions.formatters();
     if formatters.is_empty() {
         return crate::show_message(
             cx,
@@ -255,6 +281,7 @@ fn snapshot(workspace: &Workspace, buffer: &Entity<Buffer>, cx: &App) -> Result<
             insert_spaces: !settings.hard_tabs,
         },
         folders,
+        already_open: false,
     })
 }
 
@@ -286,16 +313,22 @@ async fn format(
             activation_error.get_or_insert(error);
             continue;
         }
-        host.set_workspace_folders(&document.folders)?;
-        host.notify_document(&DocumentEvent::Open {
-            uri: document.uri.clone(),
-            language_id: document.language_id.clone(),
-            version: 1,
-            text: document.text.clone(),
-        })?;
-        let _opened = Opened {
-            host: host.clone(),
-            uri: document.uri.clone(),
+        // A language server session may already have the document open in the
+        // runtimes, kept up to date as the person types.
+        let _opened = if document.already_open {
+            None
+        } else {
+            host.set_workspace_folders(&document.folders)?;
+            host.notify_document(&DocumentEvent::Open {
+                uri: document.uri.clone(),
+                language_id: document.language_id.clone(),
+                version: 1,
+                text: document.text.clone(),
+            })?;
+            Some(Opened {
+                host: host.clone(),
+                uri: document.uri.clone(),
+            })
         };
         if !host.has_provider(ProviderKind::Formatting, &text_document) {
             continue;
@@ -380,6 +413,7 @@ mod tests {
                 insert_spaces: true,
             },
             folders: Vec::new(),
+            already_open: false,
         }
     }
 
@@ -486,5 +520,12 @@ mod tests {
         assert!(InFlight::take(&Uri::file("/project/two.txt", false)).is_some());
         drop(first);
         assert!(InFlight::take(&uri).is_some());
+    }
+
+    #[test]
+    fn a_language_server_copy_that_lags_is_not_formatted() {
+        assert!(check_in_step(Some("same"), "same").is_ok());
+        assert!(check_in_step(Some("older"), "newer").is_err());
+        assert!(check_in_step(None, "text").is_err());
     }
 }

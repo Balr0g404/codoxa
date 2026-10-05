@@ -11404,6 +11404,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "native-osscode-lsp"
+version = "0.0.1"
+dependencies = [
+ "futures 0.3.34",
+ "native-osscode-api",
+ "native-osscode-core",
+ "native-osscode-manifest",
+ "native-osscode-platform",
+ "native-osscode-runtime",
+ "serde_json",
+]
+
+[[package]]
 name = "native-osscode-manifest"
 version = "0.0.1"
 dependencies = [
@@ -11491,7 +11504,9 @@ name = "native_vscode_zed"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "clock",
+ "collections",
  "command_palette_hooks",
  "editor",
  "futures 0.3.34",
@@ -11499,9 +11514,11 @@ dependencies = [
  "http_client",
  "language",
  "log",
+ "lsp",
  "menu",
  "native-osscode-api",
  "native-osscode-core",
+ "native-osscode-lsp",
  "native-osscode-manifest",
  "native-osscode-platform",
  "native-osscode-registry",

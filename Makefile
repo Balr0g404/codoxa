@@ -59,8 +59,14 @@ preflight: ## Check what running Codoxa with VS Code extensions needs
 	@command -v node >/dev/null || { echo "node is not on PATH: VS Code extensions run under Node"; exit 1; }
 	@echo "host: $(HOST_DIR)"; echo "node: $$(node --version)"
 
-build: ## Build the editor (debug)
+# The language server relay of native-osscode-host (VS Code extensions' language
+# features over LSP), built in a target folder of its own.
+HOST_TARGET_DIR ?= $(HOME)/.cache/native-osscode-host-target
+LSP_BIN := $(HOST_TARGET_DIR)/debug/native-osscode-lsp
+
+build: ## Build the editor (debug) and the language server relay
 	$(CARGO) build -p zed
+	cd $(HOST_DIR) && CARGO_TARGET_DIR=$(HOST_TARGET_DIR) CARGO_PROFILE_DEV_DEBUG=line-tables-only $(CARGO) build -p native-osscode-lsp
 
 install-demo: preflight ## Install the Hello World extension into DATA_DIR
 	@mkdir -p $(EXTENSIONS_DIR)
@@ -71,7 +77,7 @@ uninstall-demo: ## Remove the Hello World extension from DATA_DIR
 	rm -rf "$(EXTENSIONS_DIR)/$(DEMO_NAME)"
 
 run: build install-demo ## Build and start Codoxa (try: command palette > "Hello World: Say Hello")
-	CODOXA_VSCODE_RUNTIMES_DIR=$(HOST_DIR)/runtimes RUST_LOG=$(RUST_LOG) \
+	CODOXA_VSCODE_RUNTIMES_DIR=$(HOST_DIR)/runtimes CODOXA_VSCODE_LSP_BIN=$(LSP_BIN) RUST_LOG=$(RUST_LOG) \
 		$(RUN_LIMIT) $(ZED) --user-data-dir $(DATA_DIR) $(PROJECT)
 
 check: ## Type-check the adapter and the palette hook
