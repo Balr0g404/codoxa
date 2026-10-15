@@ -1218,11 +1218,18 @@ impl Item for Editor {
     ) -> Vec<(SharedString, Box<dyn gpui::Action>)> {
         let editor_id = cx.entity_id();
         // Inactive tabs aren't rendered, so the preview actions can't be dispatched to them.
+        // The pane may be in the middle of its own update (a double click on the
+        // tab calls this from the pane's click handler): then it cannot be read,
+        // and the tab being clicked is taken to be the one shown.
         let is_active_in_pane = self
             .workspace()
             .and_then(|workspace| workspace.read(cx).pane_for_item_id(editor_id))
-            .and_then(|pane| pane.read(cx).active_item())
-            .is_some_and(|item| item.item_id() == editor_id);
+            .is_some_and(|pane| match pane.try_read(cx) {
+                Some(pane) => pane
+                    .active_item()
+                    .is_some_and(|item| item.item_id() == editor_id),
+                None => true,
+            });
         if !is_active_in_pane {
             return Vec::new();
         }

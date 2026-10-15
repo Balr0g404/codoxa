@@ -156,6 +156,15 @@ impl EntityMap {
             .unwrap_or_else(|| double_lease_panic("read", type_name::<T>()))
     }
 
+    /// Like [`EntityMap::read`], but `None` instead of a panic when the entity
+    /// is being updated (leased): the caller is then running inside the
+    /// entity's own update.
+    pub fn try_read<T: 'static>(&self, entity: &Entity<T>) -> Option<&T> {
+        self.assert_valid_context(entity);
+        self.read_inner(entity.entity_id)
+            .and_then(|entity| entity.downcast_ref())
+    }
+
     #[track_caller]
     pub(super) fn lease_erased(&mut self, pointer: &AnyEntity, entity_type: &str) -> LeaseInner {
         self.assert_valid_context(pointer);
@@ -484,6 +493,13 @@ impl<T: 'static> Entity<T> {
     #[inline]
     pub fn read<'a>(&self, cx: &'a App) -> &'a T {
         cx.entities.read(self)
+    }
+
+    /// Like [`Entity::read`], but `None` when the entity is being updated: for
+    /// code that may run inside the update of the entity it asks about.
+    #[inline]
+    pub fn try_read<'a>(&self, cx: &'a App) -> Option<&'a T> {
+        cx.entities.try_read(self)
     }
 
     /// Read the entity referenced by this handle with the given function.
