@@ -445,3 +445,25 @@ pub fn increase_buffer_font_size(cx: &mut App) {
 pub fn decrease_buffer_font_size(cx: &mut App) {
     adjust_buffer_font_size(cx, |size| size - px(1.0));
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The theme a first start shows: it must parse, and both its variants
+    /// must be there under the names the default settings use.
+    #[test]
+    fn the_bundled_codoxa_theme_loads_with_the_names_the_defaults_use() {
+        let bytes = include_bytes!("../../../assets/themes/codoxa/codoxa.json");
+        let family = deserialize_user_theme(bytes).expect("the theme parses");
+        let names: Vec<&str> = family.themes.iter().map(|theme| theme.name.as_str()).collect();
+        assert_eq!(names, ["Codoxa Dark", "Codoxa Light"]);
+        let defaults = include_str!("../../../assets/settings/default.json");
+        for name in names {
+            assert!(defaults.contains(&format!("\"{name}\"")), "{name} is not a default theme");
+        }
+        // And it refines into themes, as the registry does.
+        let refined = refine_theme_family(family);
+        assert_eq!(refined.themes.len(), 2);
+    }
+}
