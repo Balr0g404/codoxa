@@ -80,6 +80,7 @@ mod bridge;
 mod extensions_page;
 mod format;
 mod manage;
+mod readme_html;
 mod themes;
 
 struct GlobalLanguages(Arc<language::LanguageRegistry>);
@@ -166,7 +167,9 @@ fn remove_leftover_trash(directory: &Path, cx: &mut App) {
         .flatten()
         .filter(|entry| {
             entry.file_name().to_string_lossy().starts_with(".trash-")
-                && entry.file_type().is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
+                && entry
+                    .file_type()
+                    .is_ok_and(|kind| kind.is_dir() && !kind.is_symlink())
         })
         .map(|entry| entry.path())
         .collect();
@@ -194,7 +197,13 @@ pub(crate) fn scan_entries() -> Vec<manage::Entry> {
         .iter()
         .filter(|(_, manifest)| seen.insert(manifest.id().key()))
         .map(|(path, manifest)| {
-            manage::entry(path, manifest, !disabled.contains(&manifest.id().key()), false, None)
+            manage::entry(
+                path,
+                manifest,
+                !disabled.contains(&manifest.id().key()),
+                false,
+                None,
+            )
         })
         .collect();
     list.sort_by_key(|entry| entry.title.to_lowercase());
@@ -239,30 +248,36 @@ pub(crate) fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
         }
         Parsed {
             numbers,
-            pre: pre.split('.').filter(|part| !part.is_empty()).map(str::to_string).collect(),
+            pre: pre
+                .split('.')
+                .filter(|part| !part.is_empty())
+                .map(str::to_string)
+                .collect(),
         }
     };
     let (a, b) = (parse(a), parse(b));
-    a.numbers.cmp(&b.numbers).then_with(|| match (a.pre.is_empty(), b.pre.is_empty()) {
-        (true, true) => Ordering::Equal,
-        (true, false) => Ordering::Greater,
-        (false, true) => Ordering::Less,
-        (false, false) => {
-            for (left, right) in a.pre.iter().zip(&b.pre) {
-                let order = match (left.parse::<u64>(), right.parse::<u64>()) {
-                    (Ok(x), Ok(y)) => x.cmp(&y),
-                    // Numbers come before words.
-                    (Ok(_), Err(_)) => Ordering::Less,
-                    (Err(_), Ok(_)) => Ordering::Greater,
-                    (Err(_), Err(_)) => left.cmp(right),
-                };
-                if order != Ordering::Equal {
-                    return order;
+    a.numbers
+        .cmp(&b.numbers)
+        .then_with(|| match (a.pre.is_empty(), b.pre.is_empty()) {
+            (true, true) => Ordering::Equal,
+            (true, false) => Ordering::Greater,
+            (false, true) => Ordering::Less,
+            (false, false) => {
+                for (left, right) in a.pre.iter().zip(&b.pre) {
+                    let order = match (left.parse::<u64>(), right.parse::<u64>()) {
+                        (Ok(x), Ok(y)) => x.cmp(&y),
+                        // Numbers come before words.
+                        (Ok(_), Err(_)) => Ordering::Less,
+                        (Err(_), Ok(_)) => Ordering::Greater,
+                        (Err(_), Err(_)) => left.cmp(right),
+                    };
+                    if order != Ordering::Equal {
+                        return order;
+                    }
                 }
+                a.pre.len().cmp(&b.pre.len())
             }
-            a.pre.len().cmp(&b.pre.len())
-        }
-    })
+        })
 }
 
 /// Where VS Code extensions are installed.
@@ -352,7 +367,9 @@ fn open_extensions_page(
         return;
     }
     let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
-    let languages = cx.try_global::<GlobalLanguages>().map(|global| global.0.clone());
+    let languages = cx
+        .try_global::<GlobalLanguages>()
+        .map(|global| global.0.clone());
     let registry = open_vsx(cx).map_err(|error| error.to_string());
     let page = cx.new(|cx| {
         extensions_page::VsCodeExtensionsPage::new(
@@ -372,7 +389,9 @@ fn open_extensions_page(
 /// extensions still serve commands, themes and Format Document.
 fn start_language_server(languages: Arc<language::LanguageRegistry>, hub: Arc<Hub>, cx: &mut App) {
     let Some(relay) = bridge::relay_binary() else {
-        log::info!("no native-osscode-lsp next to Codoxa (or in CODOXA_VSCODE_LSP_BIN): no VS Code language server");
+        log::info!(
+            "no native-osscode-lsp next to Codoxa (or in CODOXA_VSCODE_LSP_BIN): no VS Code language server"
+        );
         return;
     };
     match bridge::serve(hub) {
@@ -476,42 +495,42 @@ pub(crate) fn install_extension(
                 cx.notify();
             });
             match outcome {
-            Ok(installed) => {
-                let location = installed.extension.location.clone();
-                // Remembered, so that updates are looked for only where this
-                // extension came from (not for a VSIX someone sideloaded).
-                std::fs::write(location.join(manage::ORIGIN_FILE), "open-vsx").log_err();
-                let started = extensions.update(cx, |extensions, cx| {
-                    extensions.installed(&location, &installed.extension.manifest, cx)
-                });
-                let mut text = format!(
-                    "Installed {} {}",
-                    installed.release.extension, installed.release.version
-                );
-                match started {
-                    Ok(true) => {}
-                    Ok(false) => {
-                        text.push_str(" (it has no code to run; its themes are available)")
+                Ok(installed) => {
+                    let location = installed.extension.location.clone();
+                    // Remembered, so that updates are looked for only where this
+                    // extension came from (not for a VSIX someone sideloaded).
+                    std::fs::write(location.join(manage::ORIGIN_FILE), "open-vsx").log_err();
+                    let started = extensions.update(cx, |extensions, cx| {
+                        extensions.installed(&location, &installed.extension.manifest, cx)
+                    });
+                    let mut text = format!(
+                        "Installed {} {}",
+                        installed.release.extension, installed.release.version
+                    );
+                    match started {
+                        Ok(true) => {}
+                        Ok(false) => {
+                            text.push_str(" (it has no code to run; its themes are available)")
+                        }
+                        Err(error) => text.push_str(&format!(" but it did not start: {error:#}")),
                     }
-                    Err(error) => text.push_str(&format!(" but it did not start: {error:#}")),
+                    let missing: Vec<&String> = installed
+                        .release
+                        .dependencies
+                        .iter()
+                        .chain(&installed.release.bundled_extensions)
+                        .collect();
+                    if !missing.is_empty() {
+                        let names: Vec<&str> = missing.iter().map(|name| name.as_str()).collect();
+                        text.push_str(&format!(". Not installed with it: {}", names.join(", ")));
+                    }
+                    show_message(cx, MessageSeverity::Information, text);
                 }
-                let missing: Vec<&String> = installed
-                    .release
-                    .dependencies
-                    .iter()
-                    .chain(&installed.release.bundled_extensions)
-                    .collect();
-                if !missing.is_empty() {
-                    let names: Vec<&str> = missing.iter().map(|name| name.as_str()).collect();
-                    text.push_str(&format!(". Not installed with it: {}", names.join(", ")));
-                }
-                show_message(cx, MessageSeverity::Information, text);
-            }
-            Err(error) => show_message(
-                cx,
-                MessageSeverity::Error,
-                format!("Cannot install: {error}"),
-            ),
+                Err(error) => show_message(
+                    cx,
+                    MessageSeverity::Error,
+                    format!("Cannot install: {error}"),
+                ),
             }
         });
     })
@@ -615,7 +634,10 @@ impl VsCodeExtensions {
     /// Changes the disabled set as it is on disk now (another window may have
     /// changed it), saves it, and keeps it. Whether `change` did anything. On
     /// a failed save nothing changes.
-    fn update_disabled(&mut self, change: impl FnOnce(&mut HashSet<String>) -> bool) -> Result<bool> {
+    fn update_disabled(
+        &mut self,
+        change: impl FnOnce(&mut HashSet<String>) -> bool,
+    ) -> Result<bool> {
         let mut disabled = manage::load_disabled();
         let changed = change(&mut disabled);
         if changed {
@@ -663,7 +685,11 @@ impl VsCodeExtensions {
             Ok(false) => return,
             Err(error) => {
                 log::error!("{error:#}");
-                show_message(cx, MessageSeverity::Error, format!("Cannot change the extension: {error:#}"));
+                show_message(
+                    cx,
+                    MessageSeverity::Error,
+                    format!("Cannot change the extension: {error:#}"),
+                );
                 return;
             }
         }
@@ -671,7 +697,11 @@ impl VsCodeExtensions {
         if enabled && let Some((path, manifest)) = Self::installed_copy(key) {
             self.register_themes(&path, &manifest, cx);
             if let Err(error) = self.start(&path, cx) {
-                show_message(cx, MessageSeverity::Error, format!("Cannot start {}: {error:#}", manifest.id()));
+                show_message(
+                    cx,
+                    MessageSeverity::Error,
+                    format!("Cannot start {}: {error:#}", manifest.id()),
+                );
             }
         }
         theme_settings::reload_theme(cx);
@@ -721,12 +751,19 @@ impl VsCodeExtensions {
         theme_settings::reload_theme(cx);
         cx.notify();
         if failures.is_empty() {
-            show_message(cx, MessageSeverity::Information, format!("Uninstalled {key}"));
+            show_message(
+                cx,
+                MessageSeverity::Information,
+                format!("Uninstalled {key}"),
+            );
         } else {
             show_message(
                 cx,
                 MessageSeverity::Error,
-                format!("Cannot remove {key} (it is disabled instead): {}", failures.join("; ")),
+                format!(
+                    "Cannot remove {key} (it is disabled instead): {}",
+                    failures.join("; ")
+                ),
             );
         }
     }
@@ -905,7 +942,9 @@ impl VsCodeExtensions {
             let host = Arc::downgrade(&host);
             let id = id.clone();
             let hub = self.hub.clone();
-            async move |this, cx| drain(this, generation, host, notifications, id, hub, cx.clone()).await
+            async move |this, cx| {
+                drain(this, generation, host, notifications, id, hub, cx.clone()).await
+            }
         });
 
         self.hub.add_host(
@@ -1048,7 +1087,8 @@ impl EditorHost for ZedEditor {
 
 impl LanguageHost for ZedEditor {
     fn set_diagnostics(&self, collection: &str, uri: &Uri, diagnostics: &[Diagnostic]) {
-        self.hub.set_diagnostics(&self.extension, collection, uri, diagnostics);
+        self.hub
+            .set_diagnostics(&self.extension, collection, uri, diagnostics);
     }
 
     fn clear_diagnostics(&self, collection: &str, uri: Option<&Uri>) {
@@ -1218,7 +1258,12 @@ mod tests {
             settings::init(cx);
             editor::init(cx);
             workspace::init(app_state.clone(), cx);
-            init(Arc::new(language::LanguageRegistry::test(cx.background_executor().clone())), cx);
+            init(
+                Arc::new(language::LanguageRegistry::test(
+                    cx.background_executor().clone(),
+                )),
+                cx,
+            );
             let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
             (app_state, extensions)
         })
@@ -1774,7 +1819,14 @@ mod tests {
             .find(|entry| entry.key == "native-osscode-host.hello-world")
             .expect("hello world is listed");
         assert_eq!(hello.kind, "runs code");
-        assert!(hello.contributes.iter().any(|line| line.ends_with(" commands")), "{:?}", hello.contributes);
+        assert!(
+            hello
+                .contributes
+                .iter()
+                .any(|line| line.ends_with(" commands")),
+            "{:?}",
+            hello.contributes
+        );
         let theme = entries
             .iter()
             .find(|entry| entry.key == "native-osscode-host.declarative-theme")
@@ -1789,17 +1841,34 @@ mod tests {
         let (_, extensions) = install_and_init(cx);
         let key = "native-osscode-host.declarative-theme";
         let present = |cx: &mut TestAppContext| {
-            cx.update(|cx| theme::ThemeRegistry::default_global(cx).get("Native Dark").is_ok())
+            cx.update(|cx| {
+                theme::ThemeRegistry::default_global(cx)
+                    .get("Native Dark")
+                    .is_ok()
+            })
         };
         assert!(present(cx));
-        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, false, cx)));
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| extensions.set_enabled(key, false, cx))
+        });
         assert!(!present(cx), "disabling removes its themes");
-        assert!(manage::load_disabled().contains(key), "and is remembered on disk");
+        assert!(
+            manage::load_disabled().contains(key),
+            "and is remembered on disk"
+        );
         cx.update(|cx| cx.dispatch_action(&ReloadExtensions));
         assert!(!present(cx), "a reload does not bring it back");
         let listed = cx.update(|cx| extensions.read(cx).entries());
-        assert!(!listed.iter().find(|entry| entry.key == key).unwrap().enabled);
-        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, true, cx)));
+        assert!(
+            !listed
+                .iter()
+                .find(|entry| entry.key == key)
+                .unwrap()
+                .enabled
+        );
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| extensions.set_enabled(key, true, cx))
+        });
         assert!(present(cx));
         assert!(!manage::load_disabled().contains(key));
         // Another window disabled it behind this one's back: enabling here
@@ -1809,11 +1878,20 @@ mod tests {
             format!(r#"["{key}", "Acme.Elsewhere"]"#),
         )
         .unwrap();
-        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, true, cx)));
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| extensions.set_enabled(key, true, cx))
+        });
         let disabled = manage::load_disabled();
         assert!(!disabled.contains(key));
-        assert!(disabled.contains("acme.elsewhere"), "kept, and lower-cased: {disabled:?}");
-        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.set_enabled("acme.elsewhere", true, cx)));
+        assert!(
+            disabled.contains("acme.elsewhere"),
+            "kept, and lower-cased: {disabled:?}"
+        );
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| {
+                extensions.set_enabled("acme.elsewhere", true, cx)
+            })
+        });
         assert!(present(cx));
     }
 
@@ -1827,17 +1905,26 @@ mod tests {
             r#"{ "name": "doomed", "publisher": "acme", "version": "0.1.0", "engines": { "vscode": "^1.80.0" } }"#,
         )
         .unwrap();
-        assert!(cx.update(|cx| extensions.read(cx).installed_keys()).contains("acme.doomed"));
-        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.uninstall("acme.doomed", cx)));
+        assert!(
+            cx.update(|cx| extensions.read(cx).installed_keys())
+                .contains("acme.doomed")
+        );
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| extensions.uninstall("acme.doomed", cx))
+        });
         assert!(!doomed.exists());
         let keys = cx.update(|cx| extensions.read(cx).installed_keys());
         assert!(!keys.contains("acme.doomed"));
-        assert!(keys.contains("native-osscode-host.hello-world"), "the others stay");
+        assert!(
+            keys.contains("native-osscode-host.hello-world"),
+            "the others stay"
+        );
     }
 
     #[test]
     fn a_damaged_or_oversized_disabled_list_means_nothing_is_disabled() {
-        let directory = std::env::temp_dir().join(format!("codoxa-disabled-{}", std::process::id()));
+        let directory =
+            std::env::temp_dir().join(format!("codoxa-disabled-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
         let file = directory.join(".disabled.json");
         std::fs::write(&file, r#"["a.b", "c.d"]"#).unwrap();
@@ -1846,7 +1933,10 @@ mod tests {
         assert!(manage::read_disabled(&file).is_empty());
         std::fs::write(&file, vec![b' '; 2 * 1024 * 1024]).unwrap();
         assert!(manage::read_disabled(&file).is_empty());
-        assert!(manage::read_disabled(&directory).is_empty(), "a folder is not a list");
+        assert!(
+            manage::read_disabled(&directory).is_empty(),
+            "a folder is not a list"
+        );
         std::fs::remove_dir_all(&directory).ok();
     }
 
@@ -1871,10 +1961,15 @@ mod tests {
         let outside = std::env::temp_dir().join(format!("codoxa-outside-{}", std::process::id()));
         write_extension(&outside, "twice", "0.3.0");
         std::os::unix::fs::symlink(&outside, root.join("acme.twice-0.3.0")).unwrap();
-        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.uninstall("acme.twice", cx)));
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| extensions.uninstall("acme.twice", cx))
+        });
         assert!(!root.join("acme.twice-0.1.0").exists());
         assert!(!root.join("acme.twice-0.2.0").exists());
-        assert!(outside.join("package.json").exists(), "the link's target is untouched");
+        assert!(
+            outside.join("package.json").exists(),
+            "the link's target is untouched"
+        );
         std::fs::remove_file(root.join("acme.twice-0.3.0")).ok();
         std::fs::remove_dir_all(&outside).ok();
     }
@@ -1894,18 +1989,35 @@ mod tests {
     }
 
     #[gpui::test]
-    async fn running_extensions_are_served_to_language_servers_until_they_stop(cx: &mut TestAppContext) {
+    async fn running_extensions_are_served_to_language_servers_until_they_stop(
+        cx: &mut TestAppContext,
+    ) {
         let (_, extensions) = install_and_init(cx);
         let hub = cx.update(|cx| extensions.read(cx).hub().clone());
-        assert!(hub.host_ids().contains(&"native-osscode-host.hello-world".to_string()), "{:?}", hub.host_ids());
+        assert!(
+            hub.host_ids()
+                .contains(&"native-osscode-host.hello-world".to_string()),
+            "{:?}",
+            hub.host_ids()
+        );
         cx.update(|cx| {
-            extensions.update(cx, |extensions, cx| extensions.set_enabled("native-osscode-host.hello-world", false, cx))
+            extensions.update(cx, |extensions, cx| {
+                extensions.set_enabled("native-osscode-host.hello-world", false, cx)
+            })
         });
-        assert!(!hub.host_ids().contains(&"native-osscode-host.hello-world".to_string()));
+        assert!(
+            !hub.host_ids()
+                .contains(&"native-osscode-host.hello-world".to_string())
+        );
         cx.update(|cx| {
-            extensions.update(cx, |extensions, cx| extensions.set_enabled("native-osscode-host.hello-world", true, cx))
+            extensions.update(cx, |extensions, cx| {
+                extensions.set_enabled("native-osscode-host.hello-world", true, cx)
+            })
         });
-        assert!(hub.host_ids().contains(&"native-osscode-host.hello-world".to_string()));
+        assert!(
+            hub.host_ids()
+                .contains(&"native-osscode-host.hello-world".to_string())
+        );
     }
 
     /// An installed extension of its own (not the shared fixtures, which other
@@ -1923,7 +2035,11 @@ mod tests {
             ),
         )
         .unwrap();
-        std::fs::write(directory.join("t.json"), r##"{ "colors": { "editor.background": "#101010" }, "tokenColors": [] }"##).unwrap();
+        std::fs::write(
+            directory.join("t.json"),
+            r##"{ "colors": { "editor.background": "#101010" }, "tokenColors": [] }"##,
+        )
+        .unwrap();
         std::fs::write(directory.join("README.md"), "# Hello\n\nA **readme**.").unwrap();
         std::fs::write(directory.join("CHANGELOG.md"), "## 0.1.0\n- first").unwrap();
         directory
@@ -1933,7 +2049,9 @@ mod tests {
         workspace: &gpui::Entity<Workspace>,
         cx: &mut VisualTestContext,
     ) -> gpui::Entity<extensions_page::VsCodeExtensionsPage> {
-        workspace.update_in(cx, |workspace, window, cx| open_extensions_page(workspace, false, window, cx));
+        workspace.update_in(cx, |workspace, window, cx| {
+            open_extensions_page(workspace, false, window, cx)
+        });
         cx.run_until_parked();
         workspace.update(cx, |workspace, cx| {
             workspace
@@ -1951,7 +2069,8 @@ mod tests {
         let project = Project::test(app_state.fs.clone(), [], cx).await;
         let (multi_workspace, cx) =
             cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
         cx.dispatch_action(ManageExtensions);
         cx.dispatch_action(ManageExtensions);
         cx.run_until_parked();
@@ -1960,18 +2079,26 @@ mod tests {
                 .active_pane()
                 .read(cx)
                 .items()
-                .filter(|item| item.downcast::<extensions_page::VsCodeExtensionsPage>().is_some())
+                .filter(|item| {
+                    item.downcast::<extensions_page::VsCodeExtensionsPage>()
+                        .is_some()
+                })
                 .count()
         });
         assert_eq!(pages, 1, "a second action brings the open page forward");
         cx.dispatch_action(OpenMarketplace);
         cx.run_until_parked();
         let page = open_page(&workspace, cx);
-        assert!(page.read_with(cx, |page, _| page.showing_marketplace()), "OpenMarketplace switches the list");
+        assert!(
+            page.read_with(cx, |page, _| page.showing_marketplace()),
+            "OpenMarketplace switches the list"
+        );
     }
 
     #[gpui::test]
-    async fn the_page_shows_an_installed_extension_its_features_and_follows_changes(cx: &mut TestAppContext) {
+    async fn the_page_shows_an_installed_extension_its_features_and_follows_changes(
+        cx: &mut TestAppContext,
+    ) {
         let (app_state, extensions) = install_and_init(cx);
         let directory = write_page_extension("shown");
         let key = "acme.shown";
@@ -1979,28 +2106,56 @@ mod tests {
         let project = Project::test(app_state.fs.clone(), [], cx).await;
         let (multi_workspace, cx) =
             cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
         let page = open_page(&workspace, cx);
-        assert!(page.read_with(cx, |page, _| page.installed_summary().contains(&(key.to_string(), true))));
+        assert!(page.read_with(cx, |page, _| {
+            page.installed_summary().contains(&(key.to_string(), true))
+        }));
 
         page.update(cx, |page, cx| page.select_installed(key, cx));
-        wait_for(cx, |cx| page.read_with(cx, |page, _| page.readme_state() == "ready"));
+        wait_for(cx, |cx| {
+            page.read_with(cx, |page, _| page.readme_state() == "ready")
+        });
         page.read_with(cx, |page, _| {
             assert_eq!(page.changelog_state(), "ready");
             let headings = page.feature_headings();
-            assert!(headings.iter().any(|heading| heading.starts_with("Color themes (1)")), "{headings:?}");
-            assert!(headings.iter().any(|heading| heading.starts_with("Settings (1)")), "{headings:?}");
+            assert!(
+                headings
+                    .iter()
+                    .any(|heading| heading.starts_with("Color themes (1)")),
+                "{headings:?}"
+            );
+            assert!(
+                headings
+                    .iter()
+                    .any(|heading| heading.starts_with("Settings (1)")),
+                "{headings:?}"
+            );
         });
         // Every section draws, with what the extension has.
         for section in ["details", "features", "changelog", "runtime"] {
             page.update(cx, |page, cx| page.show_section(section, cx));
-            cx.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(1200.), gpui::px(800.)), |_, _| gpui::div().w(gpui::px(1200.)).h(gpui::px(800.)).child(page.clone()));
+            cx.draw(
+                gpui::point(gpui::px(0.), gpui::px(0.)),
+                gpui::size(gpui::px(1200.), gpui::px(800.)),
+                |_, _| {
+                    gpui::div()
+                        .w(gpui::px(1200.))
+                        .h(gpui::px(800.))
+                        .child(page.clone())
+                },
+            );
         }
 
         // Disabling elsewhere (the command, another window) shows on the page.
-        cx.update(|_, cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, false, cx)));
+        cx.update(|_, cx| {
+            extensions.update(cx, |extensions, cx| extensions.set_enabled(key, false, cx))
+        });
         cx.run_until_parked();
-        assert!(page.read_with(cx, |page, _| page.installed_summary().contains(&(key.to_string(), false))));
+        assert!(page.read_with(cx, |page, _| {
+            page.installed_summary().contains(&(key.to_string(), false))
+        }));
         // Uninstalling empties the selection.
         cx.update(|_, cx| extensions.update(cx, |extensions, cx| extensions.uninstall(key, cx)));
         cx.run_until_parked();
@@ -2017,7 +2172,8 @@ mod tests {
         let project = Project::test(app_state.fs.clone(), [], cx).await;
         let (multi_workspace, cx) =
             cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
         let checksums = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
         cx.update(|_, cx| {
             cx.set_http_client(fake_open_vsx(
@@ -2030,30 +2186,52 @@ mod tests {
         cx.dispatch_action(OpenMarketplace);
         cx.run_until_parked();
         let page = open_page(&workspace, cx);
-        page.update_in(cx, |page, window, cx| page.type_query("catppuccin", window, cx));
+        page.update_in(cx, |page, window, cx| {
+            page.type_query("catppuccin", window, cx)
+        });
         cx.executor().advance_clock(Duration::from_millis(500));
         cx.run_until_parked();
         let found = page.read_with(cx, |page, _| page.result_keys());
         assert_eq!(found, ["catppuccin.catppuccin-vsc"]);
 
-        let extension = native_osscode_registry::ExtensionRef::parse("Catppuccin.catppuccin-vsc").unwrap();
+        let extension =
+            native_osscode_registry::ExtensionRef::parse("Catppuccin.catppuccin-vsc").unwrap();
         page.update(cx, |page, cx| page.select_marketplace(extension, cx));
-        wait_for(cx, |cx| page.read_with(cx, |page, _| page.readme_state() == "ready"));
+        wait_for(cx, |cx| {
+            page.read_with(cx, |page, _| page.readme_state() == "ready")
+        });
         page.read_with(cx, |page, _| {
             assert_eq!(page.details_version().as_deref(), Some("3.19.0"));
             assert_eq!(page.changelog_state(), "ready");
         });
-        cx.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(1200.), gpui::px(800.)), |_, _| gpui::div().w(gpui::px(1200.)).h(gpui::px(800.)).child(page.clone()));
+        cx.draw(
+            gpui::point(gpui::px(0.), gpui::px(0.)),
+            gpui::size(gpui::px(1200.), gpui::px(800.)),
+            |_, _| {
+                gpui::div()
+                    .w(gpui::px(1200.))
+                    .h(gpui::px(800.))
+                    .child(page.clone())
+            },
+        );
 
         page.update(cx, |page, cx| page.install_selected(cx));
         let installed = extensions_dir().join("catppuccin.catppuccin-vsc-3.19.0");
         wait_for(cx, |_| installed.join("package.json").is_file());
         cx.run_until_parked();
         assert!(
-            extensions.read_with(cx, |extensions, _| extensions.installed_keys()).contains("catppuccin.catppuccin-vsc")
+            extensions
+                .read_with(cx, |extensions, _| extensions.installed_keys())
+                .contains("catppuccin.catppuccin-vsc")
         );
         // The page lists it as installed now.
-        wait_for(cx, |cx| page.read_with(cx, |page, _| page.installed_summary().iter().any(|(k, _)| k == "catppuccin.catppuccin-vsc")));
+        wait_for(cx, |cx| {
+            page.read_with(cx, |page, _| {
+                page.installed_summary()
+                    .iter()
+                    .any(|(k, _)| k == "catppuccin.catppuccin-vsc")
+            })
+        });
     }
 
     #[test]
@@ -2072,7 +2250,11 @@ mod tests {
             ("0.0.1", "0.0.1-rc.1", Greater),
         ] {
             assert_eq!(compare_versions(a, b), expected, "{a} against {b}");
-            assert_eq!(compare_versions(b, a), expected.reverse(), "{b} against {a}");
+            assert_eq!(
+                compare_versions(b, a),
+                expected.reverse(),
+                "{b} against {a}"
+            );
         }
     }
 
@@ -2095,7 +2277,8 @@ mod tests {
         let project = Project::test(app_state.fs.clone(), [], cx).await;
         let (multi_workspace, cx) =
             cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
         cx.update(|_, cx| {
             cx.set_http_client(fake_open_vsx(
                 fixture_vsix("Catppuccin.catppuccin-vsc-3.19.0.vsix"),
@@ -2111,19 +2294,34 @@ mod tests {
             cx.run_until_parked();
             std::thread::sleep(Duration::from_millis(20));
         }
-        page.read_with(cx, |page, _| assert_eq!(page.update_for(key), None, "sideloaded: no update is offered"));
+        page.read_with(cx, |page, _| {
+            assert_eq!(
+                page.update_for(key),
+                None,
+                "sideloaded: no update is offered"
+            )
+        });
 
         std::fs::write(folder.join(manage::ORIGIN_FILE), "open-vsx").unwrap();
         cx.update(|_, cx| extensions.update(cx, |extensions, cx| extensions.reload(cx)));
         // The page reads the folder in the background: wait for it to know.
-        wait_for(cx, |cx| page.read_with(cx, |page, _| page.is_from_registry(key)));
+        wait_for(cx, |cx| {
+            page.read_with(cx, |page, _| page.is_from_registry(key))
+        });
         page.update(cx, |page, cx| page.recheck_updates_for_test(cx));
-        wait_for(cx, |cx| page.read_with(cx, |page, _| page.update_for(key).is_some()));
-        assert_eq!(page.read_with(cx, |page, _| page.update_for(key)).as_deref(), Some("3.19.0"));
+        wait_for(cx, |cx| {
+            page.read_with(cx, |page, _| page.update_for(key).is_some())
+        });
+        assert_eq!(
+            page.read_with(cx, |page, _| page.update_for(key))
+                .as_deref(),
+            Some("3.19.0")
+        );
         // The answer is kept: the next page does not ask again.
         assert!(
             extensions
-                .read_with(cx, |extensions, _| extensions.cached_latest(key, Duration::from_secs(3600)))
+                .read_with(cx, |extensions, _| extensions
+                    .cached_latest(key, Duration::from_secs(3600)))
                 .is_some()
         );
         std::fs::remove_dir_all(&folder).ok();
@@ -2137,10 +2335,13 @@ mod tests {
         let project = Project::test(app_state.fs.clone(), [], cx).await;
         let (multi_workspace, cx) =
             cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
-        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
         let page = open_page(&workspace, cx);
         let key = "acme.doomedpage";
-        let press = |cx: &mut VisualTestContext| page.update(cx, |page, cx| page.press_uninstall_for_test(key, cx));
+        let press = |cx: &mut VisualTestContext| {
+            page.update(cx, |page, cx| page.press_uninstall_for_test(key, cx))
+        };
         assert!(!press(cx), "the first press only asks");
         assert!(!press(cx), "an immediate second one is a double click");
         assert!(directory.exists());
@@ -2148,5 +2349,33 @@ mod tests {
         assert!(press(cx), "a later second press confirms");
         cx.run_until_parked();
         assert!(!directory.exists());
+    }
+
+    /// A double click on a tab runs the item's tab actions inside the pane's own
+    /// update; the editor used to read that pane there and panic ("cannot read
+    /// Pane while it is already being updated"), closing the whole application.
+    #[gpui::test]
+    async fn the_tab_actions_of_an_editor_can_be_asked_for_inside_its_pane_update(
+        cx: &mut TestAppContext,
+    ) {
+        let (app_state, _extensions) = install_and_init(cx);
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace =
+            multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        cx.dispatch_action(workspace::NewFile);
+        cx.run_until_parked();
+        let pane = workspace.update(cx, |workspace, _| workspace.active_pane().clone());
+        let item = pane
+            .read_with(cx, |pane, _| pane.active_item())
+            .expect("an untitled editor is open");
+        cx.update(|window, cx| {
+            pane.update(cx, |_pane, cx| {
+                let actions = item.tab_extra_context_menu_actions(window, cx);
+                // The tab being clicked is the one shown: its actions are there.
+                assert!(actions.iter().all(|(label, _)| !label.is_empty()));
+            })
+        });
     }
 }

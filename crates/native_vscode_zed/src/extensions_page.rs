@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use editor::{Editor, EditorElement, EditorStyle};
+use extension_host::ExtensionStore;
 use gpui::{
     App, ClickEvent, Context, Entity, EventEmitter, FocusHandle, Focusable, IntoElement,
     ParentElement, Render, SharedString, Styled, Subscription, Task, TextStyle, Window, div, img,
@@ -68,9 +69,114 @@ enum Section {
 /// What is shown on the right.
 #[derive(Clone, PartialEq)]
 enum Subject {
-    /// An installed extension, by key.
+    /// An installed VS Code extension, by key.
     Installed(String),
     Marketplace(ExtensionRef),
+    /// An installed Zed extension (WebAssembly, from Zed's own marketplace).
+    Zed(Arc<str>),
+}
+
+/// An installed Zed extension, as the page lists it next to the VS Code ones.
+#[derive(Clone, Debug, PartialEq)]
+struct ZedEntry {
+    id: Arc<str>,
+    name: String,
+    version: String,
+    description: String,
+    authors: String,
+    repository: Option<String>,
+    dev: bool,
+    provides: Vec<FeatureGroup>,
+}
+
+/// The Zed extensions installed (none when the extension store is not there).
+fn zed_entries(cx: &App) -> Vec<ZedEntry> {
+    let Some(store) = ExtensionStore::try_global(cx) else {
+        return Vec::new();
+    };
+    let mut entries: Vec<ZedEntry> = store
+        .read(cx)
+        .installed_extensions()
+        .iter()
+        .map(|(id, entry)| {
+            let manifest = &entry.manifest;
+            let group = |heading: &str, items: Vec<String>| FeatureGroup {
+                heading: format!("{heading} ({})", items.len()),
+                items: items
+                    .into_iter()
+                    .map(|item| manage::sanitize(&item))
+                    .collect(),
+            };
+            let file_names = |paths: &[util::rel_path::RelPathBuf]| -> Vec<String> {
+                paths
+                    .iter()
+                    .map(|path| path.as_unix_str().to_string())
+                    .collect()
+            };
+            let mut provides = Vec::new();
+            for (heading, items) in [
+                ("Themes", file_names(&manifest.themes)),
+                ("Icon themes", file_names(&manifest.icon_themes)),
+                ("Languages", file_names(&manifest.languages)),
+                (
+                    "Grammars",
+                    manifest
+                        .grammars
+                        .keys()
+                        .map(|name| name.to_string())
+                        .collect(),
+                ),
+                (
+                    "Language servers",
+                    manifest
+                        .language_servers
+                        .keys()
+                        .map(|name| name.to_string())
+                        .collect(),
+                ),
+                (
+                    "Context servers",
+                    manifest
+                        .context_servers
+                        .keys()
+                        .map(|name| name.to_string())
+                        .collect(),
+                ),
+                (
+                    "Slash commands",
+                    manifest
+                        .slash_commands
+                        .keys()
+                        .map(|name| name.to_string())
+                        .collect(),
+                ),
+                (
+                    "Debug adapters",
+                    manifest
+                        .debug_adapters
+                        .keys()
+                        .map(|name| name.to_string())
+                        .collect(),
+                ),
+            ] {
+                if !items.is_empty() {
+                    provides.push(group(heading, items));
+                }
+            }
+            ZedEntry {
+                id: id.clone(),
+                name: manage::sanitize(&manifest.name),
+                version: manage::sanitize(&manifest.version),
+                description: manage::sanitize(manifest.description.as_deref().unwrap_or("")),
+                authors: manage::sanitize(&manifest.authors.join(", ")),
+                repository: manifest.repository.clone(),
+                dev: entry.dev,
+                provides,
+            }
+        })
+        .collect();
+    entries.sort_by_key(|entry| entry.name.to_lowercase());
+    entries
 }
 
 enum Loaded<T> {
@@ -95,6 +201,7 @@ pub struct VsCodeExtensionsPage {
     list: List,
     section: Section,
     installed: Vec<Entry>,
+    zed: Vec<ZedEntry>,
     /// Installed extensions the registry has a newer version of: key → version.
     updates: HashMap<String, String>,
     results: Vec<ExtensionSummary>,
@@ -132,10 +239,14 @@ impl VsCodeExtensionsPage {
             input.set_placeholder_text("Search extensions", window, cx);
             input
         });
-        let subscriptions = vec![
+        let mut subscriptions = vec![
             cx.subscribe(&query, Self::on_query_event),
             cx.observe(&extensions, |this, _, cx| this.rescan(cx)),
         ];
+        // The Zed extensions are listed too, and follow their own store.
+        if let Some(store) = ExtensionStore::try_global(cx) {
+            subscriptions.push(cx.observe(&store, |this, _, cx| this.refresh_zed(cx)));
+        }
         let mut page = Self {
             extensions,
             languages,
@@ -147,6 +258,7 @@ impl VsCodeExtensionsPage {
             },
             section: Section::Details,
             installed: Vec::new(),
+            zed: zed_entries(cx),
             updates: HashMap::new(),
             results: Vec::new(),
             search: SearchState::Idle,
@@ -191,6 +303,18 @@ impl VsCodeExtensionsPage {
         });
     }
 
+    fn refresh_zed(&mut self, cx: &mut Context<Self>) {
+        self.zed = zed_entries(cx);
+        if let Some(Subject::Zed(id)) = &self.selected {
+            if !self.zed.iter().any(|entry| &entry.id == id) {
+                self.selected = None;
+                self.readme = Loaded::Nothing;
+                self.features.clear();
+            }
+        }
+        cx.notify();
+    }
+
     fn apply_scan(&mut self, entries: Vec<Entry>, cx: &mut Context<Self>) {
         self.installed = entries;
         // An update that was installed is no longer one.
@@ -206,7 +330,7 @@ impl VsCodeExtensionsPage {
         let selected_key = match &self.selected {
             Some(Subject::Installed(key)) => Some(key.clone()),
             Some(Subject::Marketplace(extension)) => Some(extension.key()),
-            None => None,
+            Some(Subject::Zed(_)) | None => None,
         };
         let entry = selected_key.and_then(|key| {
             self.installed
@@ -412,7 +536,7 @@ impl VsCodeExtensionsPage {
                 let still = match &this.selected {
                     Some(Subject::Installed(selected)) => selected == &key,
                     Some(Subject::Marketplace(extension)) => extension.key() == key,
-                    None => false,
+                    Some(Subject::Zed(_)) | None => false,
                 };
                 if !still {
                     return;
@@ -451,6 +575,25 @@ impl VsCodeExtensionsPage {
         self.features.clear();
         self.loaded_for = None;
         match subject {
+            Subject::Zed(id) => {
+                let Some(entry) = self.zed.iter().find(|entry| entry.id == id).cloned() else {
+                    self.readme =
+                        Loaded::Failed("This extension is not installed any more.".into());
+                    cx.notify();
+                    return;
+                };
+                let mut text = format!("# {}\n\n{}\n", entry.name, entry.description);
+                if !entry.authors.is_empty() {
+                    text.push_str(&format!("\nBy {}.\n", entry.authors));
+                }
+                text.push_str(
+                    "\nThis is a Zed extension (WebAssembly), installed from Zed's own marketplace; it is not a VS Code extension.\n",
+                );
+                self.readme = Loaded::Ready(render_document(text, self.languages.clone(), cx));
+                self.features = entry.provides;
+                cx.notify();
+                return;
+            }
             Subject::Installed(key) => {
                 match self
                     .installed
@@ -580,6 +723,12 @@ impl VsCodeExtensionsPage {
                     .filter(|entry| entry.enabled)
                     .chain(matching.iter().filter(|entry| !entry.enabled))
                     .map(|entry| Subject::Installed(entry.key.clone()))
+                    .chain(
+                        self.zed
+                            .iter()
+                            .filter(|entry| self.matches_zed(entry, &query))
+                            .map(|entry| Subject::Zed(entry.id.clone())),
+                    )
                     .collect()
             }
             List::Marketplace => self
@@ -606,6 +755,14 @@ impl VsCodeExtensionsPage {
             None => 0,
         };
         self.select(subjects[next].clone(), cx);
+    }
+
+    fn matches_zed(&self, entry: &ZedEntry, query: &str) -> bool {
+        let query = query.trim().to_lowercase();
+        query.is_empty()
+            || entry.name.to_lowercase().contains(&query)
+            || entry.id.to_lowercase().contains(&query)
+            || entry.description.to_lowercase().contains(&query)
     }
 
     fn matches_query(&self, entry: &Entry, query: &str) -> bool {
@@ -676,6 +833,253 @@ impl VsCodeExtensionsPage {
                     .child(Icon::new(IconName::Blocks).color(Color::Muted)),
             ),
         }
+    }
+
+    fn render_zed_row(
+        &self,
+        index: usize,
+        entry: &ZedEntry,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let selected = self.selected == Some(Subject::Zed(entry.id.clone()));
+        let id = entry.id.clone();
+        let colors = cx.theme().colors().clone();
+        h_flex()
+            .id(("zed-extension", index))
+            .w_full()
+            .gap_3()
+            .p_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(selected, |row| row.bg(colors.element_selected))
+            .hover(|row| row.bg(colors.element_hover))
+            .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
+                this.select(Subject::Zed(id.clone()), cx)
+            }))
+            .child(self.render_icon(None, 40.0, cx))
+            .child(
+                v_flex()
+                    .min_w_0()
+                    .flex_1()
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Label::new(entry.name.clone())
+                                    .weight(gpui::FontWeight::SEMIBOLD)
+                                    .truncate(),
+                            )
+                            .child(
+                                Label::new(format!("v{}", entry.version))
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted),
+                            ),
+                    )
+                    .child(
+                        Label::new(entry.description.clone())
+                            .size(LabelSize::Small)
+                            .color(Color::Muted)
+                            .truncate(),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Label::new(entry.id.to_string())
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Muted)
+                                    .truncate(),
+                            )
+                            .child(
+                                Label::new("Zed extension")
+                                    .size(LabelSize::XSmall)
+                                    .color(Color::Accent),
+                            )
+                            .when(entry.dev, |row| {
+                                row.child(
+                                    Label::new("dev")
+                                        .size(LabelSize::XSmall)
+                                        .color(Color::Warning),
+                                )
+                            }),
+                    ),
+            )
+    }
+
+    /// The page of an installed Zed extension.
+    fn render_zed_right(
+        &mut self,
+        id: Arc<str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> gpui::AnyElement {
+        let colors = cx.theme().colors().clone();
+        let Some(entry) = self.zed.iter().find(|entry| entry.id == id).cloned() else {
+            return div().into_any_element();
+        };
+        let key = format!("zed:{}", entry.id);
+        let asked = self
+            .confirm_uninstall
+            .as_ref()
+            .is_some_and(|(asked, when)| asked == &key && when.elapsed() < CONFIRM_WITHIN);
+        let uninstall_id = entry.id.clone();
+        let buttons = h_flex()
+            .gap_2()
+            .child(
+                Button::new(
+                    "zed-uninstall",
+                    if asked {
+                        "Click again to uninstall"
+                    } else {
+                        "Uninstall"
+                    },
+                )
+                .style(ButtonStyle::Tinted(ui::TintColor::Error))
+                .tab_index(0isize)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.press_uninstall_zed(uninstall_id.clone(), cx);
+                })),
+            )
+            .child(
+                Button::new("zed-manage", "Zed extensions page")
+                    .style(ButtonStyle::Subtle)
+                    .tab_index(0isize)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(zed_actions::Extensions::default()), cx)
+                    }),
+            );
+        let section_button =
+            |label: &'static str, which: Section, id: &'static str, cx: &mut Context<Self>| {
+                Button::new(id, label)
+                    .toggle_state(self.section == which)
+                    .style(ButtonStyle::Subtle)
+                    .tab_index(0isize)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.section = which;
+                        cx.notify();
+                    }))
+            };
+        let body = match self.section {
+            Section::Features => self.render_features(),
+            _ => self.render_markdown(&self.readme, window, cx),
+        };
+        v_flex()
+            .size_full()
+            .min_w_0()
+            .child(
+                v_flex()
+                    .p_4()
+                    .gap_3()
+                    .border_b_1()
+                    .border_color(colors.border)
+                    .child(
+                        h_flex()
+                            .gap_4()
+                            .items_start()
+                            .child(self.render_icon(None, 72.0, cx))
+                            .child(
+                                v_flex()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .gap_1()
+                                    .child(
+                                        h_flex()
+                                            .gap_2()
+                                            .child(
+                                                Headline::new(entry.name.clone())
+                                                    .size(HeadlineSize::Medium),
+                                            )
+                                            .child(
+                                                Label::new(format!("v{}", entry.version))
+                                                    .color(Color::Muted),
+                                            ),
+                                    )
+                                    .child(
+                                        Label::new(format!("{} · Zed extension", entry.id))
+                                            .size(LabelSize::Small)
+                                            .color(Color::Muted),
+                                    )
+                                    .when(!entry.authors.is_empty(), |column| {
+                                        column.child(
+                                            Label::new(format!("By {}", entry.authors))
+                                                .size(LabelSize::Small)
+                                                .color(Color::Muted),
+                                        )
+                                    })
+                                    .child(Label::new(entry.description.clone()))
+                                    .child(buttons)
+                                    .when_some(
+                                        entry.repository.as_deref().and_then(safe_link),
+                                        |column, link| {
+                                            column.child(
+                                                Button::new("zed-repository", "Repository")
+                                                    .style(ButtonStyle::Transparent)
+                                                    .label_size(LabelSize::Small)
+                                                    .tooltip(Tooltip::text(manage::sanitize(&link)))
+                                                    .on_click(move |_, _, cx| {
+                                                        if is_web_link(&link) {
+                                                            cx.open_url(&link);
+                                                        }
+                                                    }),
+                                            )
+                                        },
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_1()
+                            .child(section_button(
+                                "Details",
+                                Section::Details,
+                                "zed-section-details",
+                                cx,
+                            ))
+                            .child(section_button(
+                                "Features",
+                                Section::Features,
+                                "zed-section-features",
+                                cx,
+                            )),
+                    ),
+            )
+            .child(
+                div()
+                    .id("zed-extension-detail")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .p_4()
+                    .child(body),
+            )
+            .into_any_element()
+    }
+
+    /// Uninstall for a Zed extension: the same two-click confirmation.
+    fn press_uninstall_zed(&mut self, id: Arc<str>, cx: &mut Context<Self>) -> bool {
+        let key = format!("zed:{id}");
+        let confirmed = self
+            .confirm_uninstall
+            .as_ref()
+            .is_some_and(|(asked, when)| {
+                asked == &key && when.elapsed() >= CONFIRM_AFTER && when.elapsed() < CONFIRM_WITHIN
+            });
+        if confirmed {
+            self.confirm_uninstall = None;
+            if let Some(store) = ExtensionStore::try_global(cx) {
+                store
+                    .update(cx, |store, cx| store.uninstall_extension(id, cx))
+                    .detach_and_log_err(cx);
+            }
+        } else if self
+            .confirm_uninstall
+            .as_ref()
+            .is_none_or(|(asked, when)| asked != &key || when.elapsed() >= CONFIRM_WITHIN)
+        {
+            self.confirm_uninstall = Some((key, Instant::now()));
+        }
+        cx.notify();
+        confirmed
     }
 
     fn render_installed_row(
@@ -859,7 +1263,7 @@ impl VsCodeExtensionsPage {
         let list: gpui::AnyElement = match self.list {
             List::Installed => {
                 let mut rows = v_flex().gap_0p5();
-                if installed.is_empty() {
+                if installed.is_empty() && self.zed.is_empty() {
                     rows = rows.child(
                         Label::new(if self.installed.is_empty() {
                             "No extension is installed. Open the Marketplace tab to find some."
@@ -886,10 +1290,40 @@ impl VsCodeExtensionsPage {
                         index += 1;
                     }
                 }
+                // The Zed extensions (WebAssembly), from Zed's own marketplace.
+                let zed: Vec<ZedEntry> = self
+                    .zed
+                    .iter()
+                    .filter(|entry| self.matches_zed(entry, &query))
+                    .cloned()
+                    .collect();
+                if !zed.is_empty() {
+                    rows = rows.child(
+                        Label::new(format!("Zed extensions ({})", zed.len()))
+                            .size(LabelSize::XSmall)
+                            .color(Color::Muted)
+                            .mt_2(),
+                    );
+                    for (zed_index, entry) in zed.iter().enumerate() {
+                        rows = rows.child(self.render_zed_row(zed_index, entry, cx));
+                    }
+                }
                 rows.into_any_element()
             }
             List::Marketplace => {
                 let mut rows = v_flex().gap_0p5();
+                rows = rows.child(
+                    Button::new(
+                        "browse-zed-extensions",
+                        "Browse Zed extensions (themes, languages, WebAssembly)",
+                    )
+                    .style(ButtonStyle::Subtle)
+                    .label_size(LabelSize::Small)
+                    .tab_index(0isize)
+                    .on_click(|_, window, cx| {
+                        window.dispatch_action(Box::new(zed_actions::Extensions::default()), cx)
+                    }),
+                );
                 rows = rows.child(match (&self.registry, &self.search) {
                     (Err(error), _) => {
                         Label::new(format!("Cannot reach the extension registry: {error}"))
@@ -1072,6 +1506,9 @@ impl VsCodeExtensionsPage {
                 .child(Label::new("Select an extension to see its page").color(Color::Muted))
                 .into_any_element();
         };
+        if let Subject::Zed(id) = &subject {
+            return self.render_zed_right(id.clone(), window, cx);
+        }
         let installed_entry = match &subject {
             Subject::Installed(key) => self
                 .installed
@@ -1083,6 +1520,7 @@ impl VsCodeExtensionsPage {
                 .iter()
                 .find(|entry| entry.key == extension.key())
                 .cloned(),
+            Subject::Zed(_) => None,
         };
         let found = match &subject {
             Subject::Marketplace(extension) => self
@@ -1090,7 +1528,7 @@ impl VsCodeExtensionsPage {
                 .iter()
                 .find(|found| &found.extension == extension)
                 .cloned(),
-            Subject::Installed(_) => None,
+            Subject::Installed(_) | Subject::Zed(_) => None,
         };
         let details = match &self.details {
             Loaded::Ready(details) => Some(details.clone()),
@@ -1117,7 +1555,7 @@ impl VsCodeExtensionsPage {
             _ => {
                 let extension = match &subject {
                     Subject::Marketplace(extension) => extension.clone(),
-                    Subject::Installed(_) => return div().into_any_element(),
+                    Subject::Installed(_) | Subject::Zed(_) => return div().into_any_element(),
                 };
                 let title = details
                     .as_ref()
@@ -1436,10 +1874,12 @@ impl VsCodeExtensionsPage {
 /// A README, ready to draw: cut when it is huge (its element tree is rebuilt at
 /// each frame), parsed in the background by the markdown crate.
 fn render_document(
-    mut text: String,
+    text: String,
     languages: Option<Arc<LanguageRegistry>>,
     cx: &mut App,
 ) -> Entity<Markdown> {
+    // The HTML a README mixes with its Markdown is turned into Markdown first.
+    let mut text = crate::readme_html::html_to_markdown(&text);
     if text.len() > MAX_RENDERED_DOCUMENT {
         let mut end = MAX_RENDERED_DOCUMENT;
         while !text.is_char_boundary(end) {
@@ -1540,6 +1980,7 @@ impl VsCodeExtensionsPage {
         match &self.selected {
             Some(Subject::Installed(key)) => Some(key.clone()),
             Some(Subject::Marketplace(extension)) => Some(extension.key()),
+            Some(Subject::Zed(id)) => Some(id.to_string()),
             None => None,
         }
     }
