@@ -49,13 +49,17 @@ pub struct RawProcess {
     /// Percent of one core.
     pub cpu: f32,
     pub memory: u64,
+    /// A thread of a process, not a process: Linux lists them with the
+    /// processes, each with the memory of the whole process it belongs to, so
+    /// counting them would multiply what a process uses by its threads.
+    pub is_thread: bool,
 }
 
 /// The processes below `root`, root included, in no particular order. A cycle
 /// in the table (a recycled pid) cannot loop.
 pub fn descendants(table: &HashMap<u32, RawProcess>, root: u32) -> Vec<u32> {
     let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
-    for process in table.values() {
+    for process in table.values().filter(|process| !process.is_thread) {
         if let Some(parent) = process.parent {
             children.entry(parent).or_default().push(process.pid);
         }
@@ -257,6 +261,7 @@ impl Reader {
                             .collect(),
                         cpu: process.cpu_usage(),
                         memory: process.memory(),
+                        is_thread: process.thread_kind().is_some(),
                     },
                 )
             })
@@ -390,6 +395,7 @@ mod tests {
             cmd: cmd.iter().map(|argument| argument.to_string()).collect(),
             cpu,
             memory,
+            is_thread: false,
         }
     }
 
@@ -453,6 +459,23 @@ mod tests {
                 "VS Code extension esbenp.prettier-vscode-12.4.0"
             ]
         );
+    }
+
+    #[test]
+    fn threads_are_not_processes_and_their_memory_is_not_added_up() {
+        let mut processes = table(vec![
+            process(10, Some(1), "codoxa", &[], 40.0, 600_000_000),
+            process(11, Some(10), "node", &["node", "a.js"], 10.0, 80_000_000),
+        ]);
+        // Threads of the editor, each reported with the memory of the editor.
+        for pid in 100..110 {
+            let mut thread = process(pid, Some(10), "Worker", &[], 1.0, 600_000_000);
+            thread.is_thread = true;
+            processes.insert(pid, thread);
+        }
+        let sample = sample_from(&processes, 10, 1).unwrap();
+        assert_eq!(sample.processes.len(), 2, "{:?}", sample.processes);
+        assert_eq!(sample.memory_bytes, 680_000_000);
     }
 
     #[test]
@@ -570,6 +593,18 @@ mod tests {
 
     #[test]
     fn the_real_system_reports_the_test_process_itself() {
+        // Threads, which Linux lists as processes of their own.
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let threads: Vec<_> = (0..24)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                })
+            })
+            .collect();
         let mut reader = Reader::new().expect("the current pid is known");
         let first = reader.sample().expect("this process is listed");
         assert_eq!(first.processes[0].label, "Codoxa");
@@ -587,6 +622,35 @@ mod tests {
             "{:?}",
             second.processes[0]
         );
+        // 24 threads are running: they are not listed as processes, and the
+        // memory is about the process's own, not 25 times it.
+        assert!(
+            second.processes.len() < 24,
+            "{} entries",
+            second.processes.len()
+        );
+        let resident = std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|status| {
+                status.lines().find_map(|line| {
+                    line.strip_prefix("VmRSS:")?
+                        .split_whitespace()
+                        .next()?
+                        .parse::<u64>()
+                        .ok()
+                })
+            })
+            .unwrap_or(0)
+            * 1024;
+        assert!(
+            second.memory_bytes < resident * 3 / 2 + 200 * 1024 * 1024,
+            "{} against {resident}",
+            second.memory_bytes
+        );
+        stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        for thread in threads {
+            thread.join().ok();
+        }
     }
 
     #[gpui::test]
