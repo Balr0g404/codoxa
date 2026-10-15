@@ -1,0 +1,26 @@
+[package]
+name = "codoxa_perf"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license = "GPL-3.0-or-later"
+
+[lints]
+workspace = true
+
+[lib]
+path = "src/codoxa_perf.rs"
+doctest = false
+
+[dependencies]
+gpui.workspace = true
+log.workspace = true
+menu.workspace = true
+settings.workspace = true
+sysinfo.workspace = true
+theme.workspace = true
+ui.workspace = true
+workspace.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }

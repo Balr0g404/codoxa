@@ -577,6 +577,11 @@ pub struct StatusBarSettingsContent {
     ///
     /// Default: false
     pub line_endings_button: Option<bool>,
+    /// Whether to show the performance indicator (processor and memory of
+    /// Codoxa and the programs it runs) in the status bar.
+    ///
+    /// Default: true
+    pub performance_button: Option<bool>,
     /// Whether to show the active encoding button in the status bar.
     ///
     /// Default: non_utf8

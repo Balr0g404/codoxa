@@ -87,6 +87,7 @@ chrono.workspace = true
 clap.workspace = true
 cli.workspace = true
 client.workspace = true
+codoxa_perf.workspace = true
 clock = { workspace = true, optional = true }
 codestral.workspace = true
 collab_ui.workspace = true
