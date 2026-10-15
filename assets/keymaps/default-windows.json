@@ -1701,4 +1701,13 @@
       "right": ["tabular_data::MoveFocusedCell", { "direction": "right" }],
     },
   },
+  {
+    // The VS Code extensions view: the arrows move through the list from the
+    // search box.
+    "context": "VsCodeExtensionsPage > Editor",
+    "bindings": {
+      "up": "menu::SelectPrevious",
+      "down": "menu::SelectNext",
+    },
+  },
 ]

@@ -29,12 +29,26 @@ try it without touching that, add `--user-data-dir /tmp/codoxa-test`.
 Open the command palette (`ctrl-shift-p`):
 
 - `vscode: install extension` — search Open VSX and install (try Catppuccin, Prettier).
-- `vscode: manage extensions` — enable, disable, uninstall.
+- `vscode: manage extensions` — the extensions view (a tab, like VS Code's): search,
+  Installed and Marketplace lists, and each extension's page with its README,
+  features, changelog and how it runs here, with Install, Update, Enable,
+  Disable and Uninstall buttons. `vscode: open marketplace` opens it on Open VSX.
 - `vscode: format document` — formats with an installed formatter.
 - Themes of installed extensions appear in the theme selector.
 
 Language features of extensions (formatting, completion, hover, diagnostics)
 are also served to every language as a language server named `vscode-extensions`.
+
+## Performance indicator
+
+The status bar shows the processor and memory used by Codoxa and everything it
+runs (extension runtimes, language servers). Click it for the list, process by
+process. Hide it with `"status_bar": { "performance_button": false }`.
+
+## Look
+
+A first start uses the Codoxa Dark or Light theme (the system's choice). The
+One and Ayu themes are still in the theme selector.
 
 ## Known limits
 

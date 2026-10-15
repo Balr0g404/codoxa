@@ -3367,6 +3367,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "codoxa_perf"
+version = "0.1.0"
+dependencies = [
+ "gpui",
+ "log",
+ "menu",
+ "settings",
+ "sysinfo 0.39.6",
+ "theme",
+ "ui",
+ "workspace",
+]
+
+[[package]]
 name = "collab"
 version = "0.44.0"
 dependencies = [
@@ -11515,6 +11529,7 @@ dependencies = [
  "language",
  "log",
  "lsp",
+ "markdown",
  "menu",
  "native-osscode-api",
  "native-osscode-core",
@@ -23013,6 +23028,7 @@ dependencies = [
  "client",
  "clock",
  "codestral",
+ "codoxa_perf",
  "collab_ui",
  "collections",
  "command_palette",

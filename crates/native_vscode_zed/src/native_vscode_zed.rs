@@ -33,7 +33,7 @@ use futures::StreamExt as _;
 use futures::lock::Mutex;
 use gpui::{
     Action, App, AppContext as _, AsyncApp, Context, ElementId, Entity, Global, SharedString, Task,
-    WeakEntity, actions,
+    WeakEntity, Window, actions,
 };
 use native_osscode_api::workspace::Uri;
 use native_osscode_api::workspace::language::Diagnostic;
@@ -70,14 +70,21 @@ actions!(
         /// Formats the file with a formatter from an installed VS Code extension.
         FormatDocument,
         /// Lists the installed VS Code extensions: enable, disable, uninstall.
-        ManageExtensions
+        ManageExtensions,
+        /// Opens the extensions view on the Open VSX Marketplace.
+        OpenMarketplace
     ]
 );
 
 mod bridge;
+mod extensions_page;
 mod format;
 mod manage;
 mod themes;
+
+struct GlobalLanguages(Arc<language::LanguageRegistry>);
+
+impl Global for GlobalLanguages {}
 
 pub(crate) struct GlobalVsCodeExtensions(pub(crate) Entity<VsCodeExtensions>);
 
@@ -122,6 +129,11 @@ struct VsCodeExtensions {
     themes: std::collections::HashMap<String, Vec<SharedString>>,
     /// Lower-cased `publisher.name` of the extensions the person disabled.
     disabled: HashSet<String>,
+    /// Extensions being installed now (lower-cased `publisher.name`).
+    installing: HashSet<String>,
+    /// What the registry said was the newest version of an extension, and when:
+    /// the extensions view asks once in a while, not at every opening.
+    latest_versions: std::collections::HashMap<String, (std::time::Instant, Option<String>)>,
     generation: usize,
 }
 
@@ -168,6 +180,27 @@ fn remove_leftover_trash(directory: &Path, cx: &mut App) {
     }
 }
 
+/// Reads what is installed (blocking: files), without what runs: for a
+/// background task. The newest version of each extension, sorted by title.
+pub(crate) fn scan_entries() -> Vec<manage::Entry> {
+    let Ok(entries) = std::fs::read_dir(extensions_dir()) else {
+        return Vec::new();
+    };
+    let disabled = manage::load_disabled();
+    let mut found = installed_extensions(entries);
+    found.sort_by(|(_, a), (_, b)| compare_versions(&b.version, &a.version));
+    let mut seen = HashSet::new();
+    let mut list: Vec<_> = found
+        .iter()
+        .filter(|(_, manifest)| seen.insert(manifest.id().key()))
+        .map(|(path, manifest)| {
+            manage::entry(path, manifest, !disabled.contains(&manifest.id().key()), false, None)
+        })
+        .collect();
+    list.sort_by_key(|entry| entry.title.to_lowercase());
+    list
+}
+
 /// Removes the other installed versions of the extension just installed in
 /// `location`: only one runs, and they would pile up.
 fn remove_other_versions(location: &Path, manifest: &Manifest) {
@@ -183,18 +216,53 @@ fn remove_other_versions(location: &Path, manifest: &Manifest) {
 
 /// Orders versions by their numeric parts (`1.10.0` after `1.9.0`); a
 /// pre-release suffix sorts before the release it precedes.
-fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
-    let parts = |version: &str| -> (Vec<u64>, bool) {
-        let (release, suffix) = version.split_once('-').unwrap_or((version, ""));
-        (
-            release
-                .split('.')
-                .map(|part| part.parse().unwrap_or(0))
-                .collect(),
-            suffix.is_empty(),
-        )
+/// Orders two versions as semver does, as far as extensions need: numbers
+/// compare as numbers and a missing number is zero (`1.2` is `1.2.0`), build
+/// metadata (`+4`) does not count, and a pre-release (`-beta.2`) is older than
+/// its release, pre-releases being ordered by their identifiers.
+pub(crate) fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    struct Parsed {
+        numbers: Vec<u64>,
+        pre: Vec<String>,
+    }
+    let parse = |version: &str| -> Parsed {
+        let without_build = version.split('+').next().unwrap_or(version);
+        let (release, pre) = without_build.split_once('-').unwrap_or((without_build, ""));
+        let mut numbers: Vec<u64> = release
+            .trim_start_matches(['v', 'V'])
+            .split('.')
+            .map(|part| part.parse().unwrap_or(0))
+            .collect();
+        while numbers.len() > 1 && numbers.last() == Some(&0) {
+            numbers.pop();
+        }
+        Parsed {
+            numbers,
+            pre: pre.split('.').filter(|part| !part.is_empty()).map(str::to_string).collect(),
+        }
     };
-    parts(a).cmp(&parts(b))
+    let (a, b) = (parse(a), parse(b));
+    a.numbers.cmp(&b.numbers).then_with(|| match (a.pre.is_empty(), b.pre.is_empty()) {
+        (true, true) => Ordering::Equal,
+        (true, false) => Ordering::Greater,
+        (false, true) => Ordering::Less,
+        (false, false) => {
+            for (left, right) in a.pre.iter().zip(&b.pre) {
+                let order = match (left.parse::<u64>(), right.parse::<u64>()) {
+                    (Ok(x), Ok(y)) => x.cmp(&y),
+                    // Numbers come before words.
+                    (Ok(_), Err(_)) => Ordering::Less,
+                    (Err(_), Ok(_)) => Ordering::Greater,
+                    (Err(_), Err(_)) => left.cmp(right),
+                };
+                if order != Ordering::Equal {
+                    return order;
+                }
+            }
+            a.pre.len().cmp(&b.pre.len())
+        }
+    })
 }
 
 /// Where VS Code extensions are installed.
@@ -230,6 +298,7 @@ fn runtimes_dir() -> Option<PathBuf> {
 }
 
 pub fn init(languages: Arc<language::LanguageRegistry>, cx: &mut App) {
+    cx.set_global(GlobalLanguages(languages.clone()));
     let extensions = start_extensions(cx);
     let hub = extensions.read(cx).hub.clone();
     cx.set_global(GlobalVsCodeExtensions(extensions));
@@ -239,10 +308,10 @@ pub fn init(languages: Arc<language::LanguageRegistry>, cx: &mut App) {
             format::run(workspace, window, cx)
         });
         workspace.register_action(|workspace, _: &ManageExtensions, window, cx| {
-            let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
-            workspace.toggle_modal(window, cx, |window, cx| {
-                manage::ManageExtensionsModal::new(extensions, window, cx)
-            });
+            open_extensions_page(workspace, false, window, cx);
+        });
+        workspace.register_action(|workspace, _: &OpenMarketplace, window, cx| {
+            open_extensions_page(workspace, true, window, cx);
         });
         workspace.register_action(|workspace, _: &InstallExtension, window, cx| {
             let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
@@ -259,6 +328,43 @@ pub fn init(languages: Arc<language::LanguageRegistry>, cx: &mut App) {
         });
     })
     .detach();
+}
+
+/// The extensions view, in a tab of the active pane (the one already open, if
+/// any).
+fn open_extensions_page(
+    workspace: &mut Workspace,
+    marketplace: bool,
+    window: &mut Window,
+    cx: &mut Context<Workspace>,
+) {
+    // In any pane: a second page would check for updates again.
+    let existing = workspace.panes().iter().find_map(|pane| {
+        pane.read(cx)
+            .items()
+            .find_map(|item| item.downcast::<extensions_page::VsCodeExtensionsPage>())
+    });
+    if let Some(existing) = existing {
+        if marketplace {
+            existing.update(cx, |page, cx| page.show_marketplace(cx));
+        }
+        workspace.activate_item(&existing, true, true, window, cx);
+        return;
+    }
+    let extensions = cx.global::<GlobalVsCodeExtensions>().0.clone();
+    let languages = cx.try_global::<GlobalLanguages>().map(|global| global.0.clone());
+    let registry = open_vsx(cx).map_err(|error| error.to_string());
+    let page = cx.new(|cx| {
+        extensions_page::VsCodeExtensionsPage::new(
+            extensions,
+            languages,
+            registry,
+            Some(marketplace),
+            window,
+            cx,
+        )
+    });
+    workspace.add_item_to_active_pane(Box::new(page), None, true, window, cx);
 }
 
 /// Every language gets the language server that serves the extensions' language
@@ -318,6 +424,21 @@ pub(crate) fn install_extension(
     extension: ExtensionRef,
     cx: &mut App,
 ) {
+    // One install of an extension at a time: two would write the same files.
+    let key = extension.key();
+    let started = extensions.update(cx, |extensions, cx| {
+        let started = extensions.installing.insert(key.clone());
+        cx.notify();
+        started
+    });
+    if !started {
+        show_message(
+            cx,
+            MessageSeverity::Information,
+            format!("{extension} is already being installed"),
+        );
+        return;
+    }
     show_toast(
         cx,
         MessageSeverity::Information,
@@ -330,6 +451,7 @@ pub(crate) fn install_extension(
         installer = installer.with_product(product);
     }
     let scratch = paths::data_dir().join("vscode-downloads");
+    let finished_key = key.clone();
     cx.spawn(async move |cx| {
         let outcome = cx
             .background_spawn(async move {
@@ -348,9 +470,17 @@ pub(crate) fn install_extension(
                 .map_err(|error| format!("{} {}: {error}", release.extension, release.version))
             })
             .await;
-        cx.update(|cx| match outcome {
+        cx.update(|cx| {
+            extensions.update(cx, |extensions, cx| {
+                extensions.installing.remove(&finished_key);
+                cx.notify();
+            });
+            match outcome {
             Ok(installed) => {
                 let location = installed.extension.location.clone();
+                // Remembered, so that updates are looked for only where this
+                // extension came from (not for a VSIX someone sideloaded).
+                std::fs::write(location.join(manage::ORIGIN_FILE), "open-vsx").log_err();
                 let started = extensions.update(cx, |extensions, cx| {
                     extensions.installed(&location, &installed.extension.manifest, cx)
                 });
@@ -382,6 +512,7 @@ pub(crate) fn install_extension(
                 MessageSeverity::Error,
                 format!("Cannot install: {error}"),
             ),
+            }
         });
     })
     .detach();
@@ -450,33 +581,26 @@ impl VsCodeExtensions {
 
     /// The installed extensions, as the manager lists them (the newest
     /// version of each), sorted by title.
+    /// The installed extensions, as the manager lists them (the newest
+    /// version of each), sorted by title.
     pub(crate) fn entries(&self) -> Vec<manage::Entry> {
-        let Ok(entries) = std::fs::read_dir(extensions_dir()) else {
-            return Vec::new();
-        };
-        let disabled = manage::load_disabled();
-        let mut found = installed_extensions(entries);
-        found.sort_by(|(_, a), (_, b)| compare_versions(&b.version, &a.version));
-        let mut seen = HashSet::new();
-        let mut list: Vec<_> = found
-            .iter()
-            .filter(|(_, manifest)| seen.insert(manifest.id().key()))
-            .map(|(path, manifest)| {
-                let running = self
-                    .running
-                    .iter()
-                    .find(|running| running.id == manifest.id().to_string());
-                manage::entry(
-                    path,
-                    manifest,
-                    !disabled.contains(&manifest.id().key()),
-                    running.is_some(),
-                    running.and_then(|running| running.host.pid()),
-                )
-            })
-            .collect();
-        list.sort_by_key(|entry| entry.title.to_lowercase());
+        let mut list = scan_entries();
+        self.apply_running(&mut list);
         list
+    }
+
+    /// Which of `entries` run, and what their runtime costs.
+    pub(crate) fn apply_running(&self, entries: &mut [manage::Entry]) {
+        for entry in entries {
+            let running = self
+                .running
+                .iter()
+                .find(|running| running.id.to_lowercase() == entry.key);
+            entry.running = running.is_some();
+            entry.memory_mib = running
+                .and_then(|running| running.host.pid())
+                .and_then(manage::resident_mib);
+        }
     }
 
     /// The directory and manifest of the newest installed version of `key`.
@@ -551,6 +675,7 @@ impl VsCodeExtensions {
             }
         }
         theme_settings::reload_theme(cx);
+        cx.notify();
     }
 
     /// Removes every installed version of an extension. The folders are
@@ -594,6 +719,7 @@ impl VsCodeExtensions {
         })
         .detach();
         theme_settings::reload_theme(cx);
+        cx.notify();
         if failures.is_empty() {
             show_message(cx, MessageSeverity::Information, format!("Uninstalled {key}"));
         } else {
@@ -603,6 +729,22 @@ impl VsCodeExtensions {
                 format!("Cannot remove {key} (it is disabled instead): {}", failures.join("; ")),
             );
         }
+    }
+
+    pub(crate) fn is_installing(&self, key: &str) -> bool {
+        self.installing.contains(key)
+    }
+
+    /// The newest version the registry had for `key` less than `max_age` ago
+    /// (`Some(None)`: it was asked and had no answer).
+    pub(crate) fn cached_latest(&self, key: &str, max_age: Duration) -> Option<Option<String>> {
+        let (when, version) = self.latest_versions.get(key)?;
+        (when.elapsed() < max_age).then(|| version.clone())
+    }
+
+    pub(crate) fn remember_latest(&mut self, key: &str, version: Option<String>) {
+        self.latest_versions
+            .insert(key.to_string(), (std::time::Instant::now(), version));
     }
 
     /// Lower-cased `publisher.name` of every extension installed on disk,
@@ -634,6 +776,7 @@ impl VsCodeExtensions {
         if self.register_themes(location, manifest, cx) {
             theme_settings::reload_theme(cx);
         }
+        cx.notify();
         if !manifest.has_code() {
             return Ok(false);
         }
@@ -700,6 +843,7 @@ impl VsCodeExtensions {
             }
         }
         theme_settings::reload_theme(cx);
+        cx.notify();
         for (path, _) in found {
             if let Err(error) = self.start(&path, cx) {
                 log::error!("VS Code extension in {}: {error:#}", path.display());
@@ -1008,7 +1152,7 @@ fn show_toast(cx: &mut App, severity: MessageSeverity, message: String, slot: To
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{TestAppContext, VisualTestContext};
+    use gpui::{ParentElement as _, Styled as _, TestAppContext, VisualTestContext};
     use project::Project;
     use std::time::{Duration, Instant};
     use workspace::{AppState, MultiWorkspace};
@@ -1298,9 +1442,13 @@ mod tests {
                         "targetPlatform": platform, "displayName": name,
                         "description": "A fixture", "downloadCount": 539936,
                         "verified": true, "engines": { "vscode": "^1.0.0" },
+                        "categories": ["Themes"], "averageRating": 4.5, "reviewCount": 12,
+                        "namespaceDisplayName": "Catppuccin",
                         "files": {
                             "download": "https://registry.test/files/x.vsix",
                             "sha256": "https://registry.test/files/x.sha256",
+                            "readme": "https://registry.test/files/README.md",
+                            "changelog": "https://registry.test/files/CHANGELOG.md",
                         },
                     })
                 };
@@ -1316,6 +1464,12 @@ mod tests {
                     serde_json::json!({ "offset": 0, "totalSize": 0, "extensions": [] })
                         .to_string()
                         .into_bytes()
+                } else if url.ends_with(&format!("/api/{namespace}/{name}")) {
+                    document("universal").to_string().into_bytes()
+                } else if url.ends_with("/files/README.md") {
+                    b"# A fixture\n\nSome **readme** text.".to_vec()
+                } else if url.ends_with("/files/CHANGELOG.md") {
+                    b"## 3.19.0\n- things".to_vec()
                 } else if url.ends_with("/files/x.vsix") {
                     served
                 } else if url.ends_with("/files/x.sha256") {
@@ -1752,5 +1906,247 @@ mod tests {
             extensions.update(cx, |extensions, cx| extensions.set_enabled("native-osscode-host.hello-world", true, cx))
         });
         assert!(hub.host_ids().contains(&"native-osscode-host.hello-world".to_string()));
+    }
+
+    /// An installed extension of its own (not the shared fixtures, which other
+    /// tests toggle): a theme with a README and a changelog.
+    fn write_page_extension(name: &str) -> PathBuf {
+        let directory = extensions_dir().join(format!("acme.{name}-0.1.0"));
+        std::fs::create_dir_all(&directory).unwrap();
+        std::fs::write(
+            directory.join("package.json"),
+            format!(
+                r#"{{ "name": "{name}", "publisher": "acme", "version": "0.1.0", "displayName": "Page {name}",
+                     "description": "Shown on the page", "engines": {{ "vscode": "^1.80.0" }},
+                     "contributes": {{ "themes": [{{ "label": "PT {name}", "uiTheme": "vs-dark", "path": "./t.json" }}],
+                                       "configuration": {{ "properties": {{ "{name}.size": {{ "type": "number" }} }} }} }} }}"#
+            ),
+        )
+        .unwrap();
+        std::fs::write(directory.join("t.json"), r##"{ "colors": { "editor.background": "#101010" }, "tokenColors": [] }"##).unwrap();
+        std::fs::write(directory.join("README.md"), "# Hello\n\nA **readme**.").unwrap();
+        std::fs::write(directory.join("CHANGELOG.md"), "## 0.1.0\n- first").unwrap();
+        directory
+    }
+
+    fn open_page(
+        workspace: &gpui::Entity<Workspace>,
+        cx: &mut VisualTestContext,
+    ) -> gpui::Entity<extensions_page::VsCodeExtensionsPage> {
+        workspace.update_in(cx, |workspace, window, cx| open_extensions_page(workspace, false, window, cx));
+        cx.run_until_parked();
+        workspace.update(cx, |workspace, cx| {
+            workspace
+                .active_pane()
+                .read(cx)
+                .items()
+                .find_map(|item| item.downcast::<extensions_page::VsCodeExtensionsPage>())
+                .expect("the page is open")
+        })
+    }
+
+    #[gpui::test]
+    async fn the_manage_action_opens_one_extensions_page_and_reuses_it(cx: &mut TestAppContext) {
+        let (app_state, _extensions) = install_and_init(cx);
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        cx.dispatch_action(ManageExtensions);
+        cx.dispatch_action(ManageExtensions);
+        cx.run_until_parked();
+        let pages = workspace.update(cx, |workspace, cx| {
+            workspace
+                .active_pane()
+                .read(cx)
+                .items()
+                .filter(|item| item.downcast::<extensions_page::VsCodeExtensionsPage>().is_some())
+                .count()
+        });
+        assert_eq!(pages, 1, "a second action brings the open page forward");
+        cx.dispatch_action(OpenMarketplace);
+        cx.run_until_parked();
+        let page = open_page(&workspace, cx);
+        assert!(page.read_with(cx, |page, _| page.showing_marketplace()), "OpenMarketplace switches the list");
+    }
+
+    #[gpui::test]
+    async fn the_page_shows_an_installed_extension_its_features_and_follows_changes(cx: &mut TestAppContext) {
+        let (app_state, extensions) = install_and_init(cx);
+        let directory = write_page_extension("shown");
+        let key = "acme.shown";
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.reload(cx)));
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let page = open_page(&workspace, cx);
+        assert!(page.read_with(cx, |page, _| page.installed_summary().contains(&(key.to_string(), true))));
+
+        page.update(cx, |page, cx| page.select_installed(key, cx));
+        wait_for(cx, |cx| page.read_with(cx, |page, _| page.readme_state() == "ready"));
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.changelog_state(), "ready");
+            let headings = page.feature_headings();
+            assert!(headings.iter().any(|heading| heading.starts_with("Color themes (1)")), "{headings:?}");
+            assert!(headings.iter().any(|heading| heading.starts_with("Settings (1)")), "{headings:?}");
+        });
+        // Every section draws, with what the extension has.
+        for section in ["details", "features", "changelog", "runtime"] {
+            page.update(cx, |page, cx| page.show_section(section, cx));
+            cx.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(1200.), gpui::px(800.)), |_, _| gpui::div().w(gpui::px(1200.)).h(gpui::px(800.)).child(page.clone()));
+        }
+
+        // Disabling elsewhere (the command, another window) shows on the page.
+        cx.update(|_, cx| extensions.update(cx, |extensions, cx| extensions.set_enabled(key, false, cx)));
+        cx.run_until_parked();
+        assert!(page.read_with(cx, |page, _| page.installed_summary().contains(&(key.to_string(), false))));
+        // Uninstalling empties the selection.
+        cx.update(|_, cx| extensions.update(cx, |extensions, cx| extensions.uninstall(key, cx)));
+        cx.run_until_parked();
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.selected_key(), None);
+            assert!(!page.installed_summary().iter().any(|(k, _)| k == key));
+        });
+        assert!(!directory.exists());
+    }
+
+    #[gpui::test]
+    async fn the_marketplace_tab_searches_shows_the_page_and_installs(cx: &mut TestAppContext) {
+        let (app_state, extensions) = install_and_init(cx);
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let checksums = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        cx.update(|_, cx| {
+            cx.set_http_client(fake_open_vsx(
+                fixture_vsix("Catppuccin.catppuccin-vsc-3.19.0.vsix"),
+                ("Catppuccin", "catppuccin-vsc", "3.19.0"),
+                false,
+                checksums,
+            ))
+        });
+        cx.dispatch_action(OpenMarketplace);
+        cx.run_until_parked();
+        let page = open_page(&workspace, cx);
+        page.update_in(cx, |page, window, cx| page.type_query("catppuccin", window, cx));
+        cx.executor().advance_clock(Duration::from_millis(500));
+        cx.run_until_parked();
+        let found = page.read_with(cx, |page, _| page.result_keys());
+        assert_eq!(found, ["catppuccin.catppuccin-vsc"]);
+
+        let extension = native_osscode_registry::ExtensionRef::parse("Catppuccin.catppuccin-vsc").unwrap();
+        page.update(cx, |page, cx| page.select_marketplace(extension, cx));
+        wait_for(cx, |cx| page.read_with(cx, |page, _| page.readme_state() == "ready"));
+        page.read_with(cx, |page, _| {
+            assert_eq!(page.details_version().as_deref(), Some("3.19.0"));
+            assert_eq!(page.changelog_state(), "ready");
+        });
+        cx.draw(gpui::point(gpui::px(0.), gpui::px(0.)), gpui::size(gpui::px(1200.), gpui::px(800.)), |_, _| gpui::div().w(gpui::px(1200.)).h(gpui::px(800.)).child(page.clone()));
+
+        page.update(cx, |page, cx| page.install_selected(cx));
+        let installed = extensions_dir().join("catppuccin.catppuccin-vsc-3.19.0");
+        wait_for(cx, |_| installed.join("package.json").is_file());
+        cx.run_until_parked();
+        assert!(
+            extensions.read_with(cx, |extensions, _| extensions.installed_keys()).contains("catppuccin.catppuccin-vsc")
+        );
+        // The page lists it as installed now.
+        wait_for(cx, |cx| page.read_with(cx, |page, _| page.installed_summary().iter().any(|(k, _)| k == "catppuccin.catppuccin-vsc")));
+    }
+
+    #[test]
+    fn versions_compare_the_way_the_registry_orders_them() {
+        use std::cmp::Ordering::{Equal, Greater, Less};
+        for (a, b, expected) in [
+            ("1.2", "1.2.0", Equal),
+            ("1.2.3", "1.2.3+4", Equal),
+            ("v1.2.3", "1.2.3", Equal),
+            ("1.10.0", "1.9.9", Greater),
+            ("1.0.0-beta", "1.0.0", Less),
+            ("1.0.0-beta.2", "1.0.0-beta.10", Less),
+            ("1.0.0-alpha", "1.0.0-beta", Less),
+            ("1.0.0-1", "1.0.0-alpha", Less),
+            ("2.0.0", "1.99.99", Greater),
+            ("0.0.1", "0.0.1-rc.1", Greater),
+        ] {
+            assert_eq!(compare_versions(a, b), expected, "{a} against {b}");
+            assert_eq!(compare_versions(b, a), expected.reverse(), "{b} against {a}");
+        }
+    }
+
+    #[gpui::test]
+    async fn the_page_offers_updates_only_for_what_came_from_the_registry(cx: &mut TestAppContext) {
+        let (app_state, extensions) = install_and_init(cx);
+        // Not an extension other tests install: the extensions folder is shared.
+        let key = "acme.updatable";
+        // The same extension, an old version, first as someone sideloaded it
+        // (the registry has a newer one under the same name, and must not be
+        // believed to be where it came from), then as the registry's own.
+        let folder = extensions_dir().join("acme.updatable-3.0.0");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(
+            folder.join("package.json"),
+            r#"{ "name": "updatable", "publisher": "Acme", "version": "3.0.0", "engines": { "vscode": "^1.0.0" } }"#,
+        )
+        .unwrap();
+        let checksums = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        cx.update(|_, cx| {
+            cx.set_http_client(fake_open_vsx(
+                fixture_vsix("Catppuccin.catppuccin-vsc-3.19.0.vsix"),
+                ("Acme", "updatable", "3.19.0"),
+                false,
+                checksums,
+            ))
+        });
+        cx.update(|_, cx| extensions.update(cx, |extensions, cx| extensions.reload(cx)));
+        let page = open_page(&workspace, cx);
+        cx.executor().allow_parking();
+        for _ in 0..20 {
+            cx.run_until_parked();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        page.read_with(cx, |page, _| assert_eq!(page.update_for(key), None, "sideloaded: no update is offered"));
+
+        std::fs::write(folder.join(manage::ORIGIN_FILE), "open-vsx").unwrap();
+        cx.update(|_, cx| extensions.update(cx, |extensions, cx| extensions.reload(cx)));
+        // The page reads the folder in the background: wait for it to know.
+        wait_for(cx, |cx| page.read_with(cx, |page, _| page.is_from_registry(key)));
+        page.update(cx, |page, cx| page.recheck_updates_for_test(cx));
+        wait_for(cx, |cx| page.read_with(cx, |page, _| page.update_for(key).is_some()));
+        assert_eq!(page.read_with(cx, |page, _| page.update_for(key)).as_deref(), Some("3.19.0"));
+        // The answer is kept: the next page does not ask again.
+        assert!(
+            extensions
+                .read_with(cx, |extensions, _| extensions.cached_latest(key, Duration::from_secs(3600)))
+                .is_some()
+        );
+        std::fs::remove_dir_all(&folder).ok();
+    }
+
+    #[gpui::test]
+    async fn a_double_click_does_not_uninstall(cx: &mut TestAppContext) {
+        let (app_state, extensions) = install_and_init(cx);
+        let directory = write_page_extension("doomedpage");
+        cx.update(|cx| extensions.update(cx, |extensions, cx| extensions.reload(cx)));
+        let project = Project::test(app_state.fs.clone(), [], cx).await;
+        let (multi_workspace, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project.clone(), window, cx));
+        let workspace = multi_workspace.read_with(cx, |multi_workspace, _| multi_workspace.workspace().clone());
+        let page = open_page(&workspace, cx);
+        let key = "acme.doomedpage";
+        let press = |cx: &mut VisualTestContext| page.update(cx, |page, cx| page.press_uninstall_for_test(key, cx));
+        assert!(!press(cx), "the first press only asks");
+        assert!(!press(cx), "an immediate second one is a double click");
+        assert!(directory.exists());
+        std::thread::sleep(Duration::from_millis(600));
+        assert!(press(cx), "a later second press confirms");
+        cx.run_until_parked();
+        assert!(!directory.exists());
     }
 }
