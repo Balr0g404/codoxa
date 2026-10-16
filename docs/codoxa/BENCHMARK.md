@@ -1,0 +1,63 @@
+# Codoxa against VS Code
+
+```sh
+script/bench-vs-vscode --codoxa PATH/TO/codoxa --project DIR \
+    --runs 5 --idle 30 --open-files 20 --json bench.json
+```
+
+For each editor, interleaved (so a drifting machine hits both alike): a fresh
+throw-away profile, no extensions, no telemetry, no updates, the same project.
+
+| Number | What it is |
+| --- | --- |
+| ready (s) | when the whole process tree went quiet (under 15 % of a core for 4 s): not when a window appeared, because VS Code goes on working long after |
+| CPU seconds to get ready | the CPU spent getting there |
+| peak / idle memory (PSS) | proportional set size summed over the tree: shared pages split between the processes sharing them, so Electron is not counted ten times |
+| idle CPU | average over `--idle` seconds, in percent of one core |
+| processes, threads | what the tree is made of |
+| opening N files | time to go quiet again, CPU seconds, memory added |
+
+## Use a release build
+
+A debug build of Codoxa is 5 to 10 times slower and larger; the script warns.
+The tarball of `script/package-beta-container` holds `bin/codoxa`, a release
+build; or `cargo build --release -p zed` (an hour and a lot of memory; use the
+container script, which has memory limits).
+
+## Caveats worth writing next to any number you publish
+
+* Codoxa and VS Code are different products: VS Code starts a renderer and
+  several hosts even with no extension; Codoxa starts one process. The point of
+  the comparison is the cost of that difference, not a race on equal terms.
+* "Idle" includes what each does with its window up: VS Code keeps about 10 %
+  of a core busy in this environment (rendering through XWayland). Run both on
+  the same display server.
+* Start-up reads files; the first run after a reboot is slower. The script
+  does one warm-up run per editor (`--warmup`).
+* Memory depends on the project. Use one large and one small project and say
+  which.
+* Not measured here, because it needs a person or a camera: typing latency,
+  scrolling smoothness, time to first paint. Use `typometer`
+  (X11) or a 240 fps phone video of the same keystroke in both; or record with
+  the compositor's frame timing.
+
+## What the bridge itself costs
+
+```sh
+cargo run --release -p native-osscode-benchmarks --bin lsp_latency
+```
+
+(in `../native-osscode-host`) starts the language server with the test
+extension and times hover, completion and formatting round trips: the cost
+Codoxa adds on top of the extension's own work. VS Code has no equivalent
+number; compare an extension's own time instead by timing the same command
+through each editor's command palette with a stopwatch.
+
+## Extensions side by side
+
+For the extension's side of the comparison, the *same* extension (Prettier,
+ESLint) in both: time to the first diagnostics after opening a file with
+errors, and memory of the extension's process (Codoxa: `node` under the
+Performance window; VS Code: `Developer: Open Process Explorer`). The corpus
+run (`docs/codoxa/TESTING.md`, layer 2) reports the memory of each extension's
+runtime and its activation time on the host side.

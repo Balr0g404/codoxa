@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""Codoxa against VS Code: start-up cost, memory and idle CPU, on the same project.
+
+    script/bench-vs-vscode --codoxa PATH/TO/codoxa --project DIR [--runs 5]
+                           [--idle 30] [--open-files 20] [--json out.json]
+                           [--vscode code] [--only codoxa|vscode]
+
+What it does, for each editor and each run:
+
+  1. starts the editor with a throw-away profile (no extensions, no telemetry,
+     no updates) on the project, and watches the whole process tree from the
+     first millisecond: every process whose command line carries the profile's
+     unique folder, and all their descendants;
+  2. waits until the tree *settles*: its CPU use stays under --settle-cpu
+     percent of one core for --settle-window seconds. That moment is the
+     "ready" time (an editor's window being up says little: VS Code goes on
+     indexing and starting its hosts well after it shows). The CPU seconds
+     spent to get there are reported too;
+  3. measures the idle phase for --idle seconds: average CPU use and memory;
+  4. optionally opens --open-files files of the project in the running editor
+     and measures what that costs: time to settle again, CPU seconds, memory
+     added;
+  5. closes the editor and checks nothing is left running.
+
+Memory is PSS (proportional set size, from /proc/PID/smaps_rollup): shared
+pages are divided among the processes that share them, so Electron's many
+processes are not counted several times over. RSS is reported as well.
+
+Linux only. Standard library only. Needs the editors to be able to open a
+window (a desktop session); nothing is clicked or typed.
+
+Read the numbers with these in mind: a debug build of Codoxa is not
+comparable (the script warns); close other heavy programs; run it a few times
+and compare medians; the first VS Code run after a reboot pays for a cold
+disk cache (see --warmup).
+"""
+import argparse
+import json
+import os
+import shutil
+import signal
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+CLK_TCK = os.sysconf("SC_CLK_TCK")
+PAGE = os.sysconf("SC_PAGE_SIZE")
+
+
+def read(path):
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+class Tree:
+    """The processes of one editor, found by a marker in their command line."""
+
+    def __init__(self, marker):
+        self.marker = marker.encode()
+        self.seen_cpu = {}  # pid -> cpu ticks, last value seen (dead processes keep theirs)
+
+    def snapshot(self):
+        """(pids, parent of each) of the tree right now."""
+        parents = {}
+        roots = set()
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            pid = int(entry)
+            stat = read(f"/proc/{pid}/stat")
+            if stat is None:
+                continue
+            # The command name may hold spaces and parentheses: split after the last ')'.
+            rest = stat[stat.rindex(b")") + 2:].split()
+            parents[pid] = int(rest[1])
+            command = read(f"/proc/{pid}/cmdline")
+            if command is not None and self.marker in command:
+                roots.add(pid)
+        children = {}
+        for pid, parent in parents.items():
+            children.setdefault(parent, []).append(pid)
+        tree = set()
+        pending = list(roots)
+        while pending:
+            pid = pending.pop()
+            if pid in tree:
+                continue
+            tree.add(pid)
+            pending.extend(children.get(pid, []))
+        return tree
+
+    def sample(self, with_pss):
+        tree = self.snapshot()
+        rss = pss = threads = 0
+        for pid in tree:
+            stat = read(f"/proc/{pid}/stat")
+            if stat is None:
+                continue
+            rest = stat[stat.rindex(b")") + 2:].split()
+            self.seen_cpu[pid] = int(rest[11]) + int(rest[12])  # utime + stime
+            threads += int(rest[17])
+            rss += int(rest[21]) * PAGE
+            if with_pss:
+                rollup = read(f"/proc/{pid}/smaps_rollup")
+                if rollup:
+                    for line in rollup.splitlines():
+                        if line.startswith(b"Pss:"):
+                            pss += int(line.split()[1]) * 1024
+                            break
+        return {
+            "t": time.monotonic(),
+            "processes": len(tree),
+            "threads": threads,
+            "rss": rss,
+            "pss": pss if with_pss else None,
+            "cpu": sum(self.seen_cpu.values()) / CLK_TCK,
+        }
+
+    def pids(self):
+        return self.snapshot()
+
+
+def launch(editor, binary, project, profile, files):
+    """Starts the editor; returns the command line (to report)."""
+    if editor == "codoxa":
+        command = [binary, "--user-data-dir", os.path.join(profile, "data"), project] + files
+    else:
+        command = [
+            binary,
+            "--user-data-dir", os.path.join(profile, "data"),
+            "--extensions-dir", os.path.join(profile, "extensions"),
+            "--disable-extensions", "--disable-telemetry", "--disable-updates",
+            "--disable-workspace-trust", "--new-window", project,
+        ] + files
+    subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    return command
+
+
+def wait_for_tree(tree, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if tree.snapshot():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def settle(tree, args, started):
+    """Samples until the CPU use stays low for the settle window. Returns the
+    samples and the one at which the tree settled (or None)."""
+    samples = []
+    deadline = started + args.max_wait
+    while time.monotonic() < deadline:
+        samples.append(tree.sample(with_pss=len(samples) % 4 == 0))
+        horizon = samples[-1]["t"] - args.settle_window
+        window = [s for s in samples if s["t"] >= horizon]
+        if len(window) >= 2 and window[0]["t"] <= horizon + args.interval * 1.5:
+            elapsed = window[-1]["t"] - window[0]["t"]
+            busy = (window[-1]["cpu"] - window[0]["cpu"]) / elapsed * 100 if elapsed else 100
+            if busy < args.settle_cpu and samples[-1]["processes"] > 0:
+                # Ready is when the quiet stretch began, not when it was
+                # long enough to be sure of.
+                quiet = dict(samples[-1])
+                quiet["t"] = window[0]["t"]
+                quiet["cpu"] = window[0]["cpu"]
+                return samples, quiet
+        time.sleep(args.interval)
+    return samples, None
+
+
+def idle(tree, seconds, interval):
+    samples = []
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        samples.append(tree.sample(with_pss=len(samples) % 2 == 0))
+        time.sleep(interval)
+    return samples
+
+
+def stop(tree, grace=8):
+    for pid in sorted(tree.pids()):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+    deadline = time.monotonic() + grace
+    while time.monotonic() < deadline and tree.snapshot():
+        time.sleep(0.1)
+    leftovers = tree.snapshot()
+    for pid in leftovers:
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except OSError:
+            pass
+    return len(leftovers)
+
+
+def project_files(project, count):
+    found = []
+    for root, directories, names in os.walk(project):
+        directories[:] = [d for d in directories if d not in (".git", "node_modules", "target", ".venv", "dist", "build")]
+        for name in sorted(names):
+            path = os.path.join(root, name)
+            try:
+                if 0 < os.path.getsize(path) < 2_000_000 and not name.endswith((".png", ".jpg", ".gif", ".ico", ".woff", ".woff2", ".lock", ".so")):
+                    found.append(path)
+            except OSError:
+                continue
+            if len(found) >= count:
+                return found
+    return found
+
+
+def run_once(editor, binary, args):
+    profile = tempfile.mkdtemp(prefix=f"bench-{editor}-{uuid.uuid4().hex[:8]}-")
+    marker = profile
+    tree = Tree(marker)
+    result = {"editor": editor}
+    try:
+        started = time.monotonic()
+        launch(editor, binary, args.project, profile, [])
+        if not wait_for_tree(tree, 30):
+            result["error"] = "the editor never started"
+            return result
+        samples, settled = settle(tree, args, started)
+        if settled is None:
+            result["error"] = f"did not settle within {args.max_wait}s"
+            result["peak_pss_mb"] = max((s["pss"] or 0) for s in samples) / 1e6
+            return result
+        first_pss = [s["pss"] for s in samples if s["pss"] is not None]
+        result.update(
+            ready_s=round(settled["t"] - started, 2),
+            ready_cpu_s=round(settled["cpu"], 2),
+            peak_pss_mb=round(max(first_pss) / 1e6, 1),
+            processes=settled["processes"],
+            threads=settled["threads"],
+        )
+        idling = idle(tree, args.idle, args.interval * 2)
+        pss = [s["pss"] for s in idling if s["pss"] is not None]
+        rss = [s["rss"] for s in idling]
+        cpu = (idling[-1]["cpu"] - idling[0]["cpu"]) / max(idling[-1]["t"] - idling[0]["t"], 1e-9) * 100
+        result.update(
+            idle_cpu_percent=round(cpu, 2),
+            idle_pss_mb=round(statistics.mean(pss) / 1e6, 1),
+            idle_rss_mb=round(statistics.mean(rss) / 1e6, 1),
+        )
+        if args.open_files:
+            files = project_files(args.project, args.open_files)
+            before = tree.sample(with_pss=True)
+            began = time.monotonic()
+            launch(editor, binary, args.project, profile, files)
+            more, again = settle(tree, args, began)
+            after = tree.sample(with_pss=True)
+            result["opening"] = {
+                "files": len(files),
+                "settle_s": round(again["t"] - began, 2) if again else None,
+                "cpu_s": round(after["cpu"] - before["cpu"], 2),
+                "pss_added_mb": round((after["pss"] - before["pss"]) / 1e6, 1),
+            }
+    finally:
+        result["left_running"] = stop(tree)
+        shutil.rmtree(profile, ignore_errors=True)
+    return result
+
+
+def median(values):
+    values = [v for v in values if v is not None]
+    return round(statistics.median(values), 2) if values else None
+
+
+def summarize(runs):
+    good = [r for r in runs if "error" not in r]
+    summary = {"runs": len(runs), "failed": len(runs) - len(good)}
+    for key in ("ready_s", "ready_cpu_s", "peak_pss_mb", "idle_cpu_percent", "idle_pss_mb", "idle_rss_mb", "processes", "threads"):
+        summary[key] = median([r.get(key) for r in good])
+    if any("opening" in r for r in good):
+        for key in ("settle_s", "cpu_s", "pss_added_mb"):
+            summary["opening_" + key] = median([r["opening"].get(key) for r in good if "opening" in r])
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--codoxa", help="the Codoxa binary")
+    parser.add_argument("--vscode", default="code", help="the VS Code command (default: code)")
+    parser.add_argument("--project", required=True, help="the folder both editors open")
+    parser.add_argument("--runs", type=int, default=5)
+    parser.add_argument("--warmup", type=int, default=1, help="runs per editor that are not counted (disk cache)")
+    parser.add_argument("--idle", type=float, default=30, help="seconds of idle measured")
+    parser.add_argument("--open-files", type=int, default=0, help="files opened in the running editor (0: skip)")
+    parser.add_argument("--settle-cpu", type=float, default=15.0, help="percent of one core under which the editor counts as idle (VS Code idles near 11 percent with its window up)")
+    parser.add_argument("--settle-window", type=float, default=4.0)
+    parser.add_argument("--max-wait", type=float, default=180)
+    parser.add_argument("--interval", type=float, default=0.25)
+    parser.add_argument("--only", choices=["codoxa", "vscode"])
+    parser.add_argument("--json", help="write every run to this file")
+    args = parser.parse_args()
+
+    args.project = os.path.abspath(args.project)
+    editors = []
+    if args.only != "vscode":
+        if not args.codoxa:
+            parser.error("--codoxa is needed (or --only vscode)")
+        if "/debug/" in os.path.abspath(args.codoxa):
+            print("warning: this looks like a debug build; its numbers say nothing about Codoxa's speed", file=sys.stderr)
+        editors.append(("codoxa", args.codoxa))
+    if args.only != "codoxa":
+        if shutil.which(args.vscode) is None:
+            parser.error(f"{args.vscode}: not found")
+        editors.append(("vscode", args.vscode))
+
+    results = {name: [] for name, _ in editors}
+    # Interleaved, so that a drifting machine (thermal, other programs) hits both alike.
+    for index in range(args.warmup + args.runs):
+        for name, binary in editors:
+            label = "warm-up" if index < args.warmup else f"run {index - args.warmup + 1}/{args.runs}"
+            print(f"{name}: {label}...", file=sys.stderr, flush=True)
+            result = run_once(name, binary, args)
+            if index >= args.warmup:
+                results[name].append(result)
+            if "error" in result:
+                print(f"  {result['error']}", file=sys.stderr)
+            time.sleep(2)  # let the previous one's processes go
+
+    summaries = {name: summarize(runs) for name, runs in results.items()}
+    rows = [
+        ("ready (s, CPU settled)", "ready_s"),
+        ("CPU seconds to get ready", "ready_cpu_s"),
+        ("peak memory while starting (MB PSS)", "peak_pss_mb"),
+        ("idle memory (MB PSS)", "idle_pss_mb"),
+        ("idle memory (MB RSS, double-counts shared)", "idle_rss_mb"),
+        ("idle CPU (% of one core)", "idle_cpu_percent"),
+        ("processes", "processes"),
+        ("threads", "threads"),
+    ]
+    if args.open_files:
+        rows += [
+            (f"opening {args.open_files} files: time to settle (s)", "opening_settle_s"),
+            ("opening: CPU seconds", "opening_cpu_s"),
+            ("opening: memory added (MB PSS)", "opening_pss_added_mb"),
+        ]
+    names = [name for name, _ in editors]
+    width = max(len(label) for label, _ in rows) + 2
+    print()
+    print(f"{'(medians of ' + str(args.runs) + ' runs)':<{width}}" + "".join(f"{name:>12}" for name in names))
+    for label, key in rows:
+        print(f"{label:<{width}}" + "".join(f"{str(summaries[name].get(key)):>12}" for name in names))
+    failed = {name: summaries[name]["failed"] for name in names if summaries[name]["failed"]}
+    if failed:
+        print(f"\nfailed runs: {failed}")
+    if args.json:
+        with open(args.json, "w") as out:
+            json.dump({"args": vars(args), "runs": results, "summary": summaries}, out, indent=2)
+        print(f"\nevery run written to {args.json}")
+
+
+if __name__ == "__main__":
+    main()
