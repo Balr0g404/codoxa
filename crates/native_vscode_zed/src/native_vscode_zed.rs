@@ -35,9 +35,12 @@ use gpui::{
     Action, App, AppContext as _, AsyncApp, Context, ElementId, Entity, Global, SharedString, Task,
     WeakEntity, Window, actions,
 };
-use native_osscode_api::workspace::Uri;
 use native_osscode_api::workspace::language::Diagnostic;
-use native_osscode_api::{CommandHost, EditorHost, LanguageHost, MessageSeverity, WindowHost};
+use native_osscode_api::workspace::{Uri, WorkspaceEdit};
+use native_osscode_api::{
+    Answer, Ask, CommandHost, EditOutcome, EditorHost, LanguageHost, MessageSeverity, PromptHost,
+    WindowHost, WorkspaceHost,
+};
 use native_osscode_core::{ExtensionHost, HostReply, Notifications};
 use native_osscode_lsp::Hub;
 use native_osscode_manifest::{ActivationEvent, CommandContribution, Manifest, ProductVersion};
@@ -80,6 +83,7 @@ mod bridge;
 mod extensions_page;
 mod format;
 mod manage;
+mod prompts;
 mod readme_html;
 mod themes;
 
@@ -1031,6 +1035,7 @@ async fn drain(
         next_toast: Cell::new(0),
         registered: RefCell::new(Vec::new()),
         hub,
+        host: host.clone(),
     };
     let mut applied = 0;
     while let Some(notification) = notifications.next().await {
@@ -1069,9 +1074,50 @@ struct ZedEditor {
     /// Commands the extension registered with `commands.registerCommand`.
     registered: RefCell<Vec<String>>,
     hub: Arc<Hub>,
+    /// The extension's host, to answer its questions once the person has.
+    host: Weak<ExtensionHost>,
+}
+
+impl PromptHost for ZedEditor {
+    fn shows_messages(&self) -> bool {
+        true
+    }
+
+    fn ask(&self, ask_id: u64, ask: &Ask) -> Option<Answer> {
+        let host = self.host.clone();
+        let ask = ask.clone();
+        self.cx.update(|cx| {
+            prompts::ask(
+                cx,
+                ask,
+                Box::new(move |answer| {
+                    if let Some(host) = host.upgrade() {
+                        host.answer(ask_id, answer);
+                    }
+                }),
+            )
+        });
+        None
+    }
+}
+
+impl WorkspaceHost for ZedEditor {
+    // Through the language servers' sessions: the editor is their client and
+    // applies what a server asks (`workspace/applyEdit`).
+    fn apply_edit(&self, edit: &WorkspaceEdit) -> EditOutcome {
+        self.hub.apply_edit(edit)
+    }
 }
 
 impl EditorHost for ZedEditor {
+    fn prompts(&self) -> &dyn PromptHost {
+        self
+    }
+
+    fn workspace(&self) -> &dyn WorkspaceHost {
+        self
+    }
+
     fn commands(&self) -> &dyn CommandHost {
         self
     }
@@ -1228,9 +1274,28 @@ mod tests {
 
     /// An isolated data dir with the host's Hello World fixture installed in it
     /// as a VSIX extension is, and the adapter initialized on a test app.
+    /// The tests share one extensions folder (and its disabled list), and
+    /// what one does to it, another's reload sees: they take turns. The
+    /// turn lasts until the test's thread ends.
+    fn take_turn() {
+        use std::cell::RefCell;
+        use std::sync::{Mutex, MutexGuard};
+        static TURN: Mutex<()> = Mutex::new(());
+        thread_local! {
+            static HELD: RefCell<Option<MutexGuard<'static, ()>>> = const { RefCell::new(None) };
+        }
+        HELD.with(|held| {
+            let mut held = held.borrow_mut();
+            if held.is_none() {
+                *held = Some(TURN.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
+            }
+        });
+    }
+
     fn install_and_init(
         cx: &mut TestAppContext,
     ) -> (std::sync::Arc<AppState>, gpui::Entity<VsCodeExtensions>) {
+        take_turn();
         // The data dir is global to the process, and tests run in parallel:
         // set it up once.
         static INSTALLED: std::sync::Once = std::sync::Once::new();
@@ -1923,6 +1988,7 @@ mod tests {
 
     #[test]
     fn a_damaged_or_oversized_disabled_list_means_nothing_is_disabled() {
+        take_turn();
         let directory =
             std::env::temp_dir().join(format!("codoxa-disabled-{}", std::process::id()));
         std::fs::create_dir_all(&directory).unwrap();
@@ -2347,8 +2413,8 @@ mod tests {
         assert!(directory.exists());
         std::thread::sleep(Duration::from_millis(600));
         assert!(press(cx), "a later second press confirms");
-        cx.run_until_parked();
-        assert!(!directory.exists());
+        // The folder goes in the background.
+        wait_for(cx, |_| !directory.exists());
     }
 
     /// A double click on a tab runs the item's tab actions inside the pane's own

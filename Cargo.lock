@@ -11555,6 +11555,7 @@ dependencies = [
  "theme_importer",
  "theme_settings",
  "ui",
+ "ui_input",
  "url",
  "util",
  "workspace",
