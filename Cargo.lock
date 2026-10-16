@@ -11389,6 +11389,7 @@ dependencies = [
  "native-osscode-languages",
  "native-osscode-theme",
  "native-osscode-workspace",
+ "serde_json",
 ]
 
 [[package]]

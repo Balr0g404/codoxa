@@ -190,11 +190,54 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
                 }
             });
         }
+        Ask::ExecuteCommand { command, .. } => editor_command(cx, &command, reply),
         // Not answered yet: the extension sees them dismissed.
         other @ (Ask::SaveDocumentAs { .. }
         | Ask::UpdateWorkspaceFolders { .. }
         | Ask::SetLanguage { .. }) => reply(other.dismissed()),
     }
+}
+
+/// The Zed action that does what a VS Code command does, for the commands
+/// extensions run most. Anything else is a command Codoxa has not got.
+fn action_for(command: &str) -> Option<&'static str> {
+    Some(match command {
+        "workbench.action.files.save" => "workspace::Save",
+        "workbench.action.files.saveAll" => "workspace::SaveAll",
+        "workbench.action.files.saveAs" => "workspace::SaveAs",
+        "workbench.action.closeActiveEditor" => "pane::CloseActiveItem",
+        "workbench.action.showCommands" => "command_palette::Toggle",
+        "workbench.action.quickOpen" => "file_finder::Toggle",
+        "workbench.action.findInFiles" => "pane::DeploySearch",
+        "workbench.action.openSettings" | "workbench.action.openSettingsJson" => {
+            "zed::OpenSettings"
+        }
+        "workbench.action.openGlobalKeybindings" => "zed::OpenKeymap",
+        "workbench.action.toggleSidebarVisibility" => "workspace::ToggleLeftDock",
+        "workbench.view.extensions" => "vscode::ManageExtensions",
+        "editor.action.formatDocument" => "editor::Format",
+        "editor.action.rename" => "editor::Rename",
+        "editor.action.revealDefinition" => "editor::GoToDefinition",
+        "editor.action.triggerSuggest" => "editor::ShowCompletions",
+        "editor.action.quickFix" => "editor::ToggleCodeActions",
+        "editor.action.commentLine" => "editor::ToggleComments",
+        "undo" => "editor::Undo",
+        "redo" => "editor::Redo",
+        _ => return None,
+    })
+}
+
+/// Runs one of the editor's own commands: the answer is `null` once it was
+/// sent to the active window, and nothing when Codoxa has no such command.
+fn editor_command(cx: &mut App, command: &str, reply: Reply) {
+    let action = action_for(command).and_then(|name| cx.build_action(name, None).log_err());
+    let (Some(action), Some(window)) = (action, cx.active_window()) else {
+        return reply(Answer::Text(None));
+    };
+    window
+        .update(cx, |_, window, cx| window.dispatch_action(action, cx))
+        .log_err();
+    reply(Answer::Text(Some("null".into())));
 }
 
 /// Runs `then` in the active window's workspace; dismisses the question when
@@ -664,6 +707,71 @@ mod tests {
             cx.run_until_parked();
             assert_eq!(*answer.borrow(), Some(Answer::Done(opened)), "{link}");
         }
+    }
+
+    #[gpui::test]
+    async fn the_editors_own_commands_become_actions_or_are_unknown(cx: &mut TestAppContext) {
+        let cx = window(cx).await;
+        for (command, known) in [
+            ("workbench.action.files.save", true),
+            ("editor.action.formatDocument", true),
+            ("workbench.action.nobodyKnows", false),
+        ] {
+            let (answer, reply) = capture();
+            let command = command.to_string();
+            cx.update(|_, cx| {
+                ask(
+                    cx,
+                    Ask::ExecuteCommand {
+                        command: command.clone(),
+                        arguments: vec![],
+                    },
+                    reply,
+                )
+            });
+            cx.run_until_parked();
+            let expected = known.then(|| "null".to_string());
+            assert_eq!(*answer.borrow(), Some(Answer::Text(expected)), "{command}");
+        }
+    }
+
+    #[test]
+    fn every_command_in_the_table_names_an_action_that_exists() {
+        // The names are Zed's; a typo here would only show when an extension
+        // ran the command. Built against the real registry.
+        let app = gpui::TestAppContext::single();
+        app.update(|cx| {
+            let app_state = AppState::test(cx);
+            settings::init(cx);
+            theme_settings::init(theme::LoadThemes::JustBase, cx);
+            editor::init(cx);
+            workspace::init(app_state, cx);
+            for command in [
+                "workbench.action.files.save",
+                "workbench.action.files.saveAll",
+                "workbench.action.files.saveAs",
+                "workbench.action.closeActiveEditor",
+                "workbench.action.showCommands",
+                "workbench.action.quickOpen",
+                "workbench.action.findInFiles",
+                "workbench.action.openSettings",
+                "workbench.action.openGlobalKeybindings",
+                "workbench.action.toggleSidebarVisibility",
+                "editor.action.formatDocument",
+                "editor.action.rename",
+                "editor.action.revealDefinition",
+                "editor.action.triggerSuggest",
+                "editor.action.quickFix",
+                "editor.action.commentLine",
+                "undo",
+                "redo",
+            ] {
+                let name = action_for(command).expect(command);
+                // Actions of crates this test does not initialize are
+                // registered anyway (they are `inventory` submissions).
+                assert!(cx.build_action(name, None).is_ok(), "{command} -> {name}");
+            }
+        });
     }
 
     #[gpui::test]
