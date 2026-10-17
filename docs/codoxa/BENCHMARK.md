@@ -7,14 +7,15 @@ script/bench-vs-vscode --codoxa PATH/TO/codoxa --project DIR \
 
 Add `--zed ~/.local/zed.app/libexec/zed-editor` for a third column (the editor
 binary itself, not the `zed` launcher). Codoxa is a fork of Zed, so Zed against
-Codoxa shows what the fork's additions cost. On the MyDiet Laravel project a
-release Zed with no extensions idles at about 250 MB PSS, one run.
+Codoxa shows what the fork's additions cost. Zed cannot be handed files on
+its command line (it answers "zed is already running" and exits), so
+`--open-files` leaves it out of that comparison.
 
 Benchmark a release build: a debug build maps about 400 MB of extra file-backed
 pages, which is most of what a debug Codoxa shows over Zed.
 
 For each editor, interleaved (so a drifting machine hits both alike): a fresh
-throw-away profile, no extensions, no telemetry, no updates, the same project.
+throw-away profile, no installed extensions (VS Code's built-in ones stay on), no telemetry, no updates, the same project.
 
 | Number | What it is |
 | --- | --- |
@@ -69,3 +70,34 @@ errors, and memory of the extension's process (Codoxa: `node` under the
 Performance window; VS Code: `Developer: Open Process Explorer`). The corpus
 run (`docs/codoxa/TESTING.md`, layer 2) reports the memory of each extension's
 runtime and its activation time on the host side.
+
+## Measured (MyDiet, a Laravel project; Linux, release build of Codoxa)
+
+Bare editors, medians of 3 runs after a warm-up (`--open-files 0`):
+
+| | Codoxa | VS Code | Zed |
+| --- | --- | --- | --- |
+| ready (s) | 1.57 | 8.0 | 1.32 |
+| CPU seconds to get ready | 0.91 | 11.7 | 0.91 |
+| idle memory (MB PSS) | 296 | 1004 | 267 |
+| idle memory (MB RSS) | 306 | 1832 | 299 |
+| idle CPU (% of a core) | 0.9 | 2.4 | 0.8 |
+| processes | 1 | 12 | 2 |
+
+Codoxa costs about 30 MB over Zed, the bridge's share while no extension runs.
+
+With 20 project files given at start and the language servers already
+installed (`--codoxa-data` seeded by a first run), Codoxa idles at 1.67 GB PSS
+over 11 processes: 628 MB of that is Zed's own TypeScript server on the
+project's `node_modules`, 257 MB the Tailwind server, 242 MB the editor.
+VS Code on the same files stayed at about 1.05 GB, but it loads a document and
+starts its TypeScript server only for the editor tab in front, so the two
+numbers are not like for like; a fair comparison of a working session means
+the same files open and focused in both, which this script does not do.
+
+Without the first run's seeding, opening those files makes Zed's engine
+download and start five language servers (npm), about 70 CPU seconds and 1.6 GB.
+That is Zed's behaviour, not the bridge's.
+
+The memory indicator in Codoxa now shows PSS on Linux (it showed RSS, which
+counts shared pages once per process: 2.0 GB where PSS says 1.6 GB).

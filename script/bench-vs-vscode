@@ -13,7 +13,7 @@ that comparison shows what the fork's additions cost.
 
 What it does, for each editor and each run:
 
-  1. starts the editor with a throw-away profile (no extensions, no telemetry,
+  1. starts the editor with a throw-away profile (no installed extensions, no telemetry,
      no updates) on the project, and watches the whole process tree from the
      first millisecond: every process whose command line carries the profile's
      unique folder, and all their descendants;
@@ -23,9 +23,9 @@ What it does, for each editor and each run:
      indexing and starting its hosts well after it shows). The CPU seconds
      spent to get there are reported too;
   3. measures the idle phase for --idle seconds: average CPU use and memory;
-  4. optionally opens --open-files files of the project in the running editor
-     and measures what that costs: time to settle again, CPU seconds, memory
-     added;
+  4. with --open-files N, the editor is started with N files of the project
+     already given to it (language servers start for them: the cost of a
+     project being worked on, not of an empty window);
   5. closes the editor and checks nothing is left running.
 
 Memory is PSS (proportional set size, from /proc/PID/smaps_rollup): shared
@@ -131,8 +131,24 @@ class Tree:
     def pids(self):
         return self.snapshot()
 
+    def biggest(self, count):
+        """The processes that use the most memory: [(MB PSS, short command line)]."""
+        found = []
+        for pid in self.snapshot():
+            rollup = read(f"/proc/{pid}/smaps_rollup")
+            command = read(f"/proc/{pid}/cmdline")
+            if not rollup or command is None:
+                continue
+            for line in rollup.splitlines():
+                if line.startswith(b"Pss:"):
+                    words = [w for w in command.decode(errors="replace").split("\0") if w and not w.startswith("--")]
+                    name = " ".join(os.path.basename(w) for w in words[:2])
+                    found.append((round(int(line.split()[1]) / 1024, 1), name[:60]))
+                    break
+        return sorted(found, reverse=True)[:count]
 
-def launch(editor, binary, project, profile, files):
+
+def launch(editor, binary, project, profile, files, args=None):
     """Starts the editor; returns the command line (to report)."""
     if editor in ("codoxa", "zed"):
         command = [binary, "--user-data-dir", os.path.join(profile, "data"), project] + files
@@ -140,8 +156,9 @@ def launch(editor, binary, project, profile, files):
         command = [
             binary,
             "--user-data-dir", os.path.join(profile, "data"),
-            "--extensions-dir", os.path.join(profile, "extensions"),
-            "--disable-extensions", "--disable-telemetry", "--disable-updates",
+            "--extensions-dir", (args.vscode_extensions if args and args.vscode_extensions else os.path.join(profile, "extensions")),
+        ] + [
+            "--disable-telemetry", "--disable-updates",
             "--disable-workspace-trust", "--new-window", project,
         ] + files
     subprocess.Popen(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -226,11 +243,16 @@ def project_files(project, count):
 def run_once(editor, binary, args):
     profile = tempfile.mkdtemp(prefix=f"bench-{editor}-{uuid.uuid4().hex[:8]}-")
     marker = profile
+    # An editor with its extensions and language servers installed: a copy of
+    # its data folder, so that every run starts from the same state.
+    data = {"codoxa": args.codoxa_data, "zed": args.zed_data}.get(editor)
+    if data:
+        shutil.copytree(data, os.path.join(profile, "data"), symlinks=True)
     tree = Tree(marker)
     result = {"editor": editor}
     try:
         started = time.monotonic()
-        launch(editor, binary, args.project, profile, [])
+        launch(editor, binary, args.project, profile, project_files(args.project, args.open_files) if args.open_files else [], args)
         if not wait_for_tree(tree, 30):
             result["error"] = "the editor never started"
             return result
@@ -256,19 +278,7 @@ def run_once(editor, binary, args):
             idle_pss_mb=round(statistics.mean(pss) / 1e6, 1),
             idle_rss_mb=round(statistics.mean(rss) / 1e6, 1),
         )
-        if args.open_files:
-            files = project_files(args.project, args.open_files)
-            before = tree.sample(with_pss=True)
-            began = time.monotonic()
-            launch(editor, binary, args.project, profile, files)
-            more, again = settle(tree, args, began)
-            after = tree.sample(with_pss=True)
-            result["opening"] = {
-                "files": len(files),
-                "settle_s": round(again["t"] - began, 2) if again else None,
-                "cpu_s": round(after["cpu"] - before["cpu"], 2),
-                "pss_added_mb": round((after["pss"] - before["pss"]) / 1e6, 1),
-            }
+        result["biggest"] = tree.biggest(args.breakdown)
     finally:
         result["left_running"] = stop(tree)
         shutil.rmtree(profile, ignore_errors=True)
@@ -285,9 +295,6 @@ def summarize(runs):
     summary = {"runs": len(runs), "failed": len(runs) - len(good)}
     for key in ("ready_s", "ready_cpu_s", "peak_pss_mb", "idle_cpu_percent", "idle_pss_mb", "idle_rss_mb", "processes", "threads"):
         summary[key] = median([r.get(key) for r in good])
-    if any("opening" in r for r in good):
-        for key in ("settle_s", "cpu_s", "pss_added_mb"):
-            summary["opening_" + key] = median([r["opening"].get(key) for r in good if "opening" in r])
     return summary
 
 
@@ -296,11 +303,15 @@ def main():
     parser.add_argument("--codoxa", help="the Codoxa binary")
     parser.add_argument("--vscode", default="code", help="the VS Code command (default: code)")
     parser.add_argument("--zed", help="the Zed editor binary (optional third column)")
+    parser.add_argument("--codoxa-data", help="a Codoxa data folder (extensions, language servers) copied into each run's profile, so that Codoxa runs with them")
+    parser.add_argument("--zed-data", help="the same for Zed")
+    parser.add_argument("--vscode-extensions", help="a VS Code extensions folder to run with (default: none; it is used in place, not copied)")
+    parser.add_argument("--breakdown", type=int, default=6, help="list this many of the biggest processes of each editor (0: none)")
     parser.add_argument("--project", required=True, help="the folder both editors open")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=1, help="runs per editor that are not counted (disk cache)")
     parser.add_argument("--idle", type=float, default=30, help="seconds of idle measured")
-    parser.add_argument("--open-files", type=int, default=0, help="files opened in the running editor (0: skip)")
+    parser.add_argument("--open-files", type=int, default=0, help="files the editor is started with (0: none). Started with them, not given to a running one: a second launch of Codoxa or Zed is a second window or is ignored")
     parser.add_argument("--settle-cpu", type=float, default=15.0, help="percent of one core under which the editor counts as idle (VS Code idles near 11 percent with its window up)")
     parser.add_argument("--settle-window", type=float, default=4.0)
     parser.add_argument("--max-wait", type=float, default=180)
@@ -354,18 +365,19 @@ def main():
         ("processes", "processes"),
         ("threads", "threads"),
     ]
-    if args.open_files:
-        rows += [
-            (f"opening {args.open_files} files: time to settle (s)", "opening_settle_s"),
-            ("opening: CPU seconds", "opening_cpu_s"),
-            ("opening: memory added (MB PSS)", "opening_pss_added_mb"),
-        ]
     names = [name for name, _ in editors]
     width = max(len(label) for label, _ in rows) + 2
     print()
     print(f"{'(medians of ' + str(args.runs) + ' runs)':<{width}}" + "".join(f"{name:>12}" for name in names))
     for label, key in rows:
         print(f"{label:<{width}}" + "".join(f"{str(summaries[name].get(key)):>12}" for name in names))
+    if args.breakdown:
+        for name in names:
+            seen = [r["biggest"] for r in results[name] if r.get("biggest")]
+            if seen:
+                print(f"\nbiggest processes of {name} (MB PSS, last run):")
+                for megabytes, command in seen[-1]:
+                    print(f"  {megabytes:8.1f}  {command}")
     failed = {name: summaries[name]["failed"] for name in names if summaries[name]["failed"]}
     if failed:
         print(f"\nfailed runs: {failed}")
