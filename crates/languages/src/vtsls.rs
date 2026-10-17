@@ -280,8 +280,15 @@ impl LspAdapter for VtslsLspAdapter {
                 "enabled": true,
                 "showOnAllFunctions": true
             },
+            // What a project costs is mostly tsserver. Capped instead of the
+            // 8 GB it was allowed; no second (syntax-only) server alongside
+            // the full one, and no typings installer process: measured on a
+            // Laravel/Vue project, 188 MB less. All three are the user's to
+            // change under `lsp.vtsls.settings`.
+            "disableAutomaticTypeAcquisition": true,
             "tsserver": {
-                "maxTsServerMemory": 8192
+                "maxTsServerMemory": 3072,
+                "useSyntaxServer": "never"
             },
         });
 

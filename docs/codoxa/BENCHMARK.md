@@ -101,3 +101,18 @@ That is Zed's behaviour, not the bridge's.
 
 The memory indicator in Codoxa now shows PSS on Linux (it showed RSS, which
 counts shared pages once per process: 2.0 GB where PSS says 1.6 GB).
+
+## What was tried to lower the memory
+
+- **TypeScript defaults** (`crates/languages/src/vtsls.rs`): tsserver capped at
+  3 GB instead of 8, no second syntax-only server, no typings installer. On
+  MyDiet with 20 files open: 1667 MB to 1479 MB PSS (the second tsserver and the
+  installer were 188 MB). The main tsserver (630 MB) is the project's own size.
+  Change them under `lsp.vtsls.settings.typescript` if you want the old behaviour.
+- **Extension hosts**: a Node process running `host.js` costs 14 to 17 MB PSS
+  when the extension is idle (a bare `node` is 10 MB), and V8 flags
+  (`--max-semi-space-size`, `--lite-mode`, `--single-threaded`) change that by
+  under 0.1 MB. Starting a host only when its first activation event fires
+  would save about 15 MB per extension that never activates, in exchange for a
+  rework of how the hub and the language facade reach a host that does not exist
+  yet. Not done: the gain does not pay for the risk.
