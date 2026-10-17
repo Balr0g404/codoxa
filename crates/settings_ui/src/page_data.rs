@@ -4107,6 +4107,26 @@ fn search_and_files_page() -> SettingsPage {
 }
 
 fn window_and_layout_page() -> SettingsPage {
+    fn activity_bar_section() -> [SettingsPageItem; 2] {
+        [
+            SettingsPageItem::SectionHeader("Activity Bar"),
+            SettingsPageItem::SettingItem(SettingItem {
+                title: "Show Activity Bar",
+                description: "Show left dock panel buttons along the left edge instead of in the status bar.",
+                field: Box::new(SettingField {
+                    organization_override: None,
+                    json_path: Some("activity_bar.show"),
+                    pick: |settings_content| settings_content.activity_bar.as_ref()?.show.as_ref(),
+                    write: |settings_content, value, _| {
+                        settings_content.activity_bar.get_or_insert_default().show = value;
+                    },
+                }),
+                metadata: None,
+                files: USER,
+            }),
+        ]
+    }
+
     fn status_bar_section() -> [SettingsPageItem; 13] {
         [
             SettingsPageItem::SectionHeader("Status Bar"),
@@ -5412,6 +5432,7 @@ fn window_and_layout_page() -> SettingsPage {
     SettingsPage {
         title: "Window & Layout",
         items: concat_sections![
+            activity_bar_section(),
             status_bar_section(),
             title_bar_section(),
             tab_bar_section(),

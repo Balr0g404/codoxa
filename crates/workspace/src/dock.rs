@@ -389,6 +389,8 @@ struct PanelEntry {
 
 pub struct PanelButtons {
     dock: Entity<Dock>,
+    activity_bar: bool,
+    focus_handle: FocusHandle,
     _settings_subscription: Subscription,
 }
 
@@ -1382,8 +1384,21 @@ impl PanelButtons {
         let settings_subscription = cx.observe_global::<SettingsStore>(|_, cx| cx.notify());
         Self {
             dock,
+            activity_bar: false,
+            focus_handle: cx.focus_handle(),
             _settings_subscription: settings_subscription,
         }
+    }
+
+    pub fn activity_bar(mut self) -> Self {
+        self.activity_bar = true;
+        self
+    }
+}
+
+impl Focusable for PanelButtons {
+    fn focus_handle(&self, _: &App) -> FocusHandle {
+        self.focus_handle.clone()
     }
 }
 
@@ -1393,10 +1408,14 @@ impl Render for PanelButtons {
         let active_index = dock.active_panel_index;
         let is_open = dock.is_open;
         let dock_position = dock.position;
+        let activity_bar = self.activity_bar;
 
-        let (menu_anchor, menu_attach) = match dock.position {
-            DockPosition::Left => (Anchor::BottomLeft, Anchor::TopLeft),
-            DockPosition::Bottom | DockPosition::Right => (Anchor::BottomRight, Anchor::TopRight),
+        let (menu_anchor, menu_attach) = match (activity_bar, dock.position) {
+            (true, _) => (Anchor::TopRight, Anchor::TopLeft),
+            (false, DockPosition::Left) => (Anchor::BottomLeft, Anchor::TopLeft),
+            (false, DockPosition::Bottom | DockPosition::Right) => {
+                (Anchor::BottomRight, Anchor::TopRight)
+            }
         };
 
         let dock_entity = self.dock.clone();
@@ -1530,11 +1549,15 @@ impl Render for PanelButtons {
                         })
                         .anchor(menu_anchor)
                         .attach(menu_attach)
-                        .trigger(move |is_active, _window, _cx| {
+                        .trigger(move |is_active, _window, cx| {
                             // Include active state in element ID to invalidate the cached
                             // tooltip when panel state changes (e.g., via keyboard shortcut)
                             let button = IconButton::new((name, is_active_button as u64), icon)
-                                .icon_size(IconSize::Small)
+                                .icon_size(if activity_bar {
+                                    IconSize::Medium
+                                } else {
+                                    IconSize::Small
+                                })
                                 .toggle_state(is_active_button)
                                 .tab_index(0isize)
                                 .aria_label(icon_tooltip)
@@ -1551,13 +1574,34 @@ impl Render for PanelButtons {
                                     })
                                 });
 
-                            div().relative().child(button).when_some(
-                                icon_label
-                                    .clone()
-                                    .filter(|_| !is_active_button)
-                                    .and_then(|label| label.parse::<usize>().ok()),
-                                |this, count| this.child(CountBadge::new(count)),
-                            )
+                            div()
+                                .relative()
+                                .when(activity_bar, |this| {
+                                    this.w(px(ACTIVITY_BAR_WIDTH))
+                                        .h(px(ACTIVITY_BAR_WIDTH))
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .when(is_active_button, |this| {
+                                            this.child(
+                                                div()
+                                                    .absolute()
+                                                    .left_0()
+                                                    .top(px(8.))
+                                                    .bottom(px(8.))
+                                                    .w(px(2.))
+                                                    .bg(cx.theme().colors().text_accent),
+                                            )
+                                        })
+                                })
+                                .child(button)
+                                .when_some(
+                                    icon_label
+                                        .clone()
+                                        .filter(|_| !is_active_button)
+                                        .and_then(|label| label.parse::<usize>().ok()),
+                                    |this, count| this.child(CountBadge::new(count)),
+                                )
                         }),
                 )
             })
@@ -1568,21 +1612,66 @@ impl Render for PanelButtons {
         }
 
         let has_buttons = !buttons.is_empty();
+        // The activity bar shows the left dock's panels instead.
+        let in_activity_bar = dock_position == DockPosition::Left
+            && crate::workspace_settings::ActivityBarSettings::get_global(cx).show;
 
         h_flex()
-            .gap_1()
+            .id("panel-buttons")
+            .when(in_activity_bar && !activity_bar, |this| this.hidden())
+            .when(activity_bar, |this| {
+                this.track_focus(&self.focus_handle)
+                    .tab_group()
+                    .role(gpui::Role::Toolbar)
+                    .aria_label("Activity bar")
+                    .aria_orientation(gpui::Orientation::Vertical)
+                    .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                        if event.keystroke.modifiers.modified() {
+                            return;
+                        }
+                        let previous = window.focused(cx);
+                        match event.keystroke.key.as_str() {
+                            "down" => window.focus_next(cx),
+                            "up" => window.focus_prev(cx),
+                            _ => return,
+                        }
+                        if !window
+                            .focused(cx)
+                            .is_some_and(|handle| this.focus_handle.contains(&handle, window))
+                        {
+                            if let Some(previous) = previous {
+                                window.focus(&previous, cx);
+                            }
+                        }
+                        cx.stop_propagation();
+                    }))
+                    .flex_col()
+                    .h_full()
+                    .w(px(ACTIVITY_BAR_WIDTH))
+                    .flex_none()
+                    .bg(cx.theme().colors().title_bar_background)
+                    .border_r_1()
+                    .border_color(cx.theme().colors().border)
+                    .debug_selector(|| "activity_bar".into())
+            })
+            .when(!activity_bar, |this| this.gap_1())
             .when(
                 has_buttons
+                    && !activity_bar
                     && (dock.position == DockPosition::Bottom
                         || dock.position == DockPosition::Right),
                 |this| this.child(Divider::vertical().color(DividerColor::Border)),
             )
             .children(buttons)
-            .when(has_buttons && dock.position == DockPosition::Left, |this| {
-                this.child(Divider::vertical().color(DividerColor::Border))
-            })
+            .when(
+                has_buttons && !activity_bar && dock.position == DockPosition::Left,
+                |this| this.child(Divider::vertical().color(DividerColor::Border)),
+            )
     }
 }
+
+/// Width of the activity bar, in pixels.
+pub const ACTIVITY_BAR_WIDTH: f32 = 48.0;
 
 impl StatusItemView for PanelButtons {
     fn set_active_pane_item(
@@ -1610,6 +1699,7 @@ pub mod test {
         pub position: DockPosition,
         pub zoomed: bool,
         pub active: bool,
+        pub icon: Option<ui::IconName>,
         pub focus_handle: FocusHandle,
         pub activation_focus_handle: Option<FocusHandle>,
         pub default_size: Pixels,
@@ -1626,6 +1716,7 @@ pub mod test {
                 position,
                 zoomed: false,
                 active: false,
+                icon: None,
                 focus_handle: cx.focus_handle(),
                 activation_focus_handle: None,
                 default_size: px(300.),
@@ -1725,11 +1816,11 @@ pub mod test {
         }
 
         fn icon(&self, _window: &Window, _: &App) -> Option<ui::IconName> {
-            None
+            self.icon
         }
 
         fn icon_tooltip(&self, _window: &Window, _cx: &App) -> Option<&'static str> {
-            None
+            self.icon.map(|_| "Test panel")
         }
 
         fn toggle_action(&self) -> Box<dyn Action> {

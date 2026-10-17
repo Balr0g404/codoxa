@@ -2045,6 +2045,18 @@ Positive `integer` value between 1 and 32. Values outside of this range will be 
 
 `boolean` values
 
+## Activity Bar
+
+- Description: Show left dock panel buttons along the left edge. When disabled,
+  the buttons appear in the status bar. Individual panel button settings also
+  apply to the activity bar.
+- Setting: `activity_bar.show`
+- Default: `true`
+
+**Options**
+
+`boolean` values
+
 ## Status Bar
 
 - Description: Control various elements in the status bar. Note that some items in the status bar have their own settings set elsewhere.
@@ -3750,7 +3762,6 @@ Examples:
 - Description:
   Preview tabs allow you to open files in preview mode. A pane keeps at most one preview tab at a time, so opening another file in preview mode takes over that slot. Switching to a file that is already open does not close the preview tab. This is useful for quickly viewing files without cluttering your workspace. Preview tabs display their file names in italics. \
   There are several ways to convert a preview tab into a regular tab:
-
   - Double-clicking on the file
   - Double-clicking on the tab header
   - Using the {#action project_panel::OpenPermanent} action
@@ -5472,7 +5483,7 @@ Run the {#action theme_selector::Toggle} action in the command palette to see a 
     "show_user_picture": true,
     "show_user_menu": true,
     "show_sign_in": true,
-    "show_menus": false,
+    "show_menus": true,
     "open_menus_on_hover": false,
     "button_layout": "platform_default"
   }
@@ -5505,18 +5516,18 @@ Run the {#action theme_selector::Toggle} action in the command palette to see a 
 
 Available variables:
 
-| Variable       | Description                                           |
-| -------------- | ----------------------------------------------------- |
-| `projectName`  | Name of the current project                           |
-| `fileName`     | Name of the active file (e.g. `main.rs`)              |
-| `filePath`     | Absolute path of the active file                      |
-| `relativePath` | Path of the active file relative to its worktree root |
-| `fileStem`     | File name without extension (e.g. `main`)             |
-| `remoteName`   | Display name of the remote connection, if any         |
-| `remoteHost`   | Host of the remote connection, if any                 |
-| `appName`      | Codoxa release channel name (e.g. `Codoxa`, `Codoxa Nightly`)  |
-| `branch`       | Git branch checked out in the active repository       |
-| `separator`    | Separator string, omitted when neighbors are empty    |
+| Variable       | Description                                                   |
+| -------------- | ------------------------------------------------------------- |
+| `projectName`  | Name of the current project                                   |
+| `fileName`     | Name of the active file (e.g. `main.rs`)                      |
+| `filePath`     | Absolute path of the active file                              |
+| `relativePath` | Path of the active file relative to its worktree root         |
+| `fileStem`     | File name without extension (e.g. `main`)                     |
+| `remoteName`   | Display name of the remote connection, if any                 |
+| `remoteHost`   | Host of the remote connection, if any                         |
+| `appName`      | Codoxa release channel name (e.g. `Codoxa`, `Codoxa Nightly`) |
+| `branch`       | Git branch checked out in the active repository               |
+| `separator`    | Separator string, omitted when neighbors are empty            |
 
 ```json [settings]
 {

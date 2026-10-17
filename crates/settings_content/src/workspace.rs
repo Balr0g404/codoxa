@@ -555,6 +555,17 @@ pub struct TabBarSettingsContent {
 
 #[with_fallible_options]
 #[derive(Clone, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug, PartialEq, Eq)]
+pub struct ActivityBarSettingsContent {
+    /// Whether to show the activity bar: a strip of icons along the left edge
+    /// that opens the panels of the left dock (project, search, git...), as in
+    /// VS Code. The panel buttons then leave the status bar.
+    ///
+    /// Default: true
+    pub show: Option<bool>,
+}
+
+#[with_fallible_options]
+#[derive(Clone, Default, Serialize, Deserialize, JsonSchema, MergeFrom, Debug, PartialEq, Eq)]
 pub struct StatusBarSettingsContent {
     /// Whether to show the status bar.
     ///

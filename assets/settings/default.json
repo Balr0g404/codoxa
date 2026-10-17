@@ -627,8 +627,9 @@
     "show_user_menu": true,
     // Whether to show the sign in button in the titlebar.
     "show_sign_in": false,
-    // Whether to show the menus in the titlebar.
-    "show_menus": false,
+    // Whether to show the menus (File, Edit, Selection, View...) in the
+    // titlebar, as VS Code does.
+    "show_menus": true,
     // Whether to open the menus in the titlebar on hover.
     "open_menus_on_hover": false,
     // The layout of window control buttons in the title bar (Linux only).
@@ -2001,6 +2002,13 @@
     // 1. hour12
     // 2. hour24
     "hour_format": "hour12",
+  },
+  // Activity bar: a strip of icons along the left edge that opens the panels
+  // of the left dock, as in VS Code.
+  "activity_bar": {
+    // Whether to show the activity bar. The panel buttons then leave the
+    // status bar.
+    "show": true
   },
   // Status bar-related settings.
   "status_bar": {

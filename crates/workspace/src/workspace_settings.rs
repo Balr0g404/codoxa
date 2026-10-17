@@ -214,6 +214,23 @@ impl Settings for TabBarSettings {
 }
 
 #[derive(Deserialize, RegisterSetting)]
+pub struct ActivityBarSettings {
+    pub show: bool,
+}
+
+impl Settings for ActivityBarSettings {
+    fn from_settings(content: &settings::SettingsContent) -> Self {
+        ActivityBarSettings {
+            show: content
+                .activity_bar
+                .as_ref()
+                .and_then(|activity_bar| activity_bar.show)
+                .unwrap_or(true),
+        }
+    }
+}
+
+#[derive(Deserialize, RegisterSetting)]
 pub struct StatusBarSettings {
     pub show: bool,
     pub show_active_file: bool,
