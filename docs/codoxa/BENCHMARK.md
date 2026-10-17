@@ -5,6 +5,14 @@ script/bench-vs-vscode --codoxa PATH/TO/codoxa --project DIR \
     --runs 5 --idle 30 --open-files 20 --json bench.json
 ```
 
+Add `--zed ~/.local/zed.app/libexec/zed-editor` for a third column (the editor
+binary itself, not the `zed` launcher). Codoxa is a fork of Zed, so Zed against
+Codoxa shows what the fork's additions cost. On the MyDiet Laravel project a
+release Zed with no extensions idles at about 250 MB PSS, one run.
+
+Benchmark a release build: a debug build maps about 400 MB of extra file-backed
+pages, which is most of what a debug Codoxa shows over Zed.
+
 For each editor, interleaved (so a drifting machine hits both alike): a fresh
 throw-away profile, no extensions, no telemetry, no updates, the same project.
 

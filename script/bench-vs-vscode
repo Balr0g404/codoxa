@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
-"""Codoxa against VS Code: start-up cost, memory and idle CPU, on the same project.
+"""Codoxa against VS Code (and Zed): start-up cost, memory and idle CPU, on the same project.
 
     script/bench-vs-vscode --codoxa PATH/TO/codoxa --project DIR [--runs 5]
                            [--idle 30] [--open-files 20] [--json out.json]
-                           [--vscode code] [--only codoxa|vscode]
+                           [--vscode code] [--zed PATH/TO/zed-editor]
+                           [--only codoxa|vscode|zed]
+
+Zed is optional (--zed). Give it the editor binary itself (for a release
+install, ~/.local/zed.app/libexec/zed-editor), not the `zed` command line
+launcher, which hands the work to another process. Codoxa is a fork of Zed:
+that comparison shows what the fork's additions cost.
 
 What it does, for each editor and each run:
 
@@ -128,7 +134,7 @@ class Tree:
 
 def launch(editor, binary, project, profile, files):
     """Starts the editor; returns the command line (to report)."""
-    if editor == "codoxa":
+    if editor in ("codoxa", "zed"):
         command = [binary, "--user-data-dir", os.path.join(profile, "data"), project] + files
     else:
         command = [
@@ -289,6 +295,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--codoxa", help="the Codoxa binary")
     parser.add_argument("--vscode", default="code", help="the VS Code command (default: code)")
+    parser.add_argument("--zed", help="the Zed editor binary (optional third column)")
     parser.add_argument("--project", required=True, help="the folder both editors open")
     parser.add_argument("--runs", type=int, default=5)
     parser.add_argument("--warmup", type=int, default=1, help="runs per editor that are not counted (disk cache)")
@@ -298,22 +305,28 @@ def main():
     parser.add_argument("--settle-window", type=float, default=4.0)
     parser.add_argument("--max-wait", type=float, default=180)
     parser.add_argument("--interval", type=float, default=0.25)
-    parser.add_argument("--only", choices=["codoxa", "vscode"])
+    parser.add_argument("--only", choices=["codoxa", "vscode", "zed"])
     parser.add_argument("--json", help="write every run to this file")
     args = parser.parse_args()
 
     args.project = os.path.abspath(args.project)
     editors = []
-    if args.only != "vscode":
+    if args.only in (None, "codoxa"):
         if not args.codoxa:
             parser.error("--codoxa is needed (or --only vscode)")
         if "/debug/" in os.path.abspath(args.codoxa):
             print("warning: this looks like a debug build; its numbers say nothing about Codoxa's speed", file=sys.stderr)
         editors.append(("codoxa", args.codoxa))
-    if args.only != "codoxa":
+    if args.only in (None, "vscode"):
         if shutil.which(args.vscode) is None:
             parser.error(f"{args.vscode}: not found")
         editors.append(("vscode", args.vscode))
+    if args.only == "zed" or (args.only is None and args.zed):
+        if not args.zed or shutil.which(args.zed) is None:
+            parser.error("--zed needs the Zed editor binary")
+        if os.path.basename(os.path.realpath(args.zed)) == "zed":
+            print("warning: that is Zed's command line launcher; the measured process tree will be empty. Use .../libexec/zed-editor", file=sys.stderr)
+        editors.append(("zed", args.zed))
 
     results = {name: [] for name, _ in editors}
     # Interleaved, so that a drifting machine (thermal, other programs) hits both alike.
