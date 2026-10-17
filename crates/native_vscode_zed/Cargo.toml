@@ -31,6 +31,7 @@ menu.workspace = true
 lsp.workspace = true
 paths.workspace = true
 picker.workspace = true
+project.workspace = true
 schemars.workspace = true
 serde.workspace = true
 settings.workspace = true

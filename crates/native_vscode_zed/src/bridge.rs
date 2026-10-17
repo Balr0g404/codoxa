@@ -15,9 +15,7 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result};
 use async_trait::async_trait;
 use gpui::AsyncApp;
-use language::{
-    LanguageRegistry, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain,
-};
+use language::{LanguageRegistry, LspAdapter, LspAdapterDelegate, LspInstaller, Toolchain};
 use lsp::{LanguageServerBinary, LanguageServerName};
 use native_osscode_lsp::Hub;
 
@@ -50,7 +48,11 @@ const MAX_SOCKET_PATH: usize = 100;
 fn socket_dir() -> Result<PathBuf> {
     use std::os::unix::fs::PermissionsExt as _;
     let long_enough = |directory: &Path| {
-        directory.join(format!("hub-{}.sock", u32::MAX)).as_os_str().len() <= MAX_SOCKET_PATH
+        directory
+            .join(format!("hub-{}.sock", u32::MAX))
+            .as_os_str()
+            .len()
+            <= MAX_SOCKET_PATH
     };
     let preferred = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
@@ -66,7 +68,10 @@ fn socket_dir() -> Result<PathBuf> {
     };
     std::fs::create_dir_all(&directory)?;
     std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o700))?;
-    anyhow::ensure!(long_enough(&directory), "no folder short enough for a socket");
+    anyhow::ensure!(
+        long_enough(&directory),
+        "no folder short enough for a socket"
+    );
     Ok(directory)
 }
 
@@ -112,7 +117,8 @@ pub(crate) fn serve(hub: Arc<Hub>) -> Result<PathBuf> {
     remove_stale_sockets(&directory);
     let path = directory.join(format!("hub-{}.sock", std::process::id()));
     std::fs::remove_file(&path).ok();
-    let listener = UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
+    let listener =
+        UnixListener::bind(&path).with_context(|| format!("binding {}", path.display()))?;
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
     std::thread::Builder::new()
         .name("vscode-lsp-hub".into())
@@ -129,7 +135,9 @@ pub(crate) fn serve(hub: Arc<Hub>) -> Result<PathBuf> {
                 };
                 let hub = hub.clone();
                 std::thread::spawn(move || {
-                    let Ok(clone) = stream.try_clone() else { return };
+                    let Ok(clone) = stream.try_clone() else {
+                        return;
+                    };
                     if let Err(error) = hub.serve(BufReader::new(clone), Box::new(stream)) {
                         log::debug!("a VS Code language server connection ended: {error}");
                     }
@@ -141,7 +149,9 @@ pub(crate) fn serve(hub: Arc<Hub>) -> Result<PathBuf> {
 
 #[cfg(not(unix))]
 pub(crate) fn serve(_hub: Arc<Hub>) -> Result<PathBuf> {
-    Err(anyhow::anyhow!("the VS Code language server needs Unix sockets"))
+    Err(anyhow::anyhow!(
+        "the VS Code language server needs Unix sockets"
+    ))
 }
 
 /// The adapter every language gets.
@@ -158,7 +168,10 @@ impl VsCodeBridge {
     fn binary(&self) -> LanguageServerBinary {
         LanguageServerBinary {
             path: self.relay.clone(),
-            arguments: vec![OsString::from("--connect"), self.socket.clone().into_os_string()],
+            arguments: vec![
+                OsString::from("--connect"),
+                self.socket.clone().into_os_string(),
+            ],
             env: None,
         }
     }
@@ -231,7 +244,11 @@ impl LspAdapter for VsCodeBridge {
 }
 
 /// Gives every language, now and as extensions add more, the language server.
-pub(crate) fn register_everywhere(languages: Arc<LanguageRegistry>, adapter: Arc<VsCodeBridge>, cx: &mut gpui::App) {
+pub(crate) fn register_everywhere(
+    languages: Arc<LanguageRegistry>,
+    adapter: Arc<VsCodeBridge>,
+    cx: &mut gpui::App,
+) {
     let mut done: HashMap<language::LanguageName, ()> = HashMap::new();
     let register = move |languages: &LanguageRegistry| {
         for name in languages.language_names() {
@@ -268,14 +285,20 @@ mod tests {
         let path = serve(hub).unwrap();
         let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(&path), 0o600);
-        assert_eq!(mode(path.parent().unwrap()), 0o700, "only the person may enter the folder");
+        assert_eq!(
+            mode(path.parent().unwrap()),
+            0o700,
+            "only the person may enter the folder"
+        );
         let mut stream = UnixStream::connect(&path).unwrap();
         write_message(
             &mut stream,
             &json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "capabilities": {} } }),
         )
         .unwrap();
-        let answer = read_message(&mut BufReader::new(stream.try_clone().unwrap())).unwrap().unwrap();
+        let answer = read_message(&mut BufReader::new(stream.try_clone().unwrap()))
+            .unwrap()
+            .unwrap();
         assert_eq!(answer["result"]["serverInfo"]["name"], "native-osscode-lsp");
         std::fs::remove_file(&path).ok();
     }
@@ -314,23 +337,36 @@ mod tests {
         let adapter = VsCodeBridge::new("/opt/relay".into(), "/run/hub.sock".into());
         let ids = adapter.language_ids();
         for (name, id) in crate::format::SPECIAL_LANGUAGE_IDS {
-            assert_eq!(ids.get(&language::LanguageName::new_static(name)), Some(&id.to_string()));
+            assert_eq!(
+                ids.get(&language::LanguageName::new_static(name)),
+                Some(&id.to_string())
+            );
             assert_eq!(&crate::format::language_id(name), id);
         }
-        assert!(ids.get(&language::LanguageName::new_static("TSX")).is_some_and(|id| id == "typescriptreact"));
+        assert!(
+            ids.get(&language::LanguageName::new_static("TSX"))
+                .is_some_and(|id| id == "typescriptreact")
+        );
     }
 
     #[test]
     fn the_socket_folder_is_short_enough_whatever_the_data_folder() {
         let directory = socket_dir().unwrap();
         let path = directory.join(format!("hub-{}.sock", u32::MAX));
-        assert!(path.as_os_str().len() <= MAX_SOCKET_PATH, "{}", path.display());
+        assert!(
+            path.as_os_str().len() <= MAX_SOCKET_PATH,
+            "{}",
+            path.display()
+        );
     }
 
     #[gpui::test]
     async fn every_language_gets_the_server_even_those_added_later(cx: &mut TestAppContext) {
         let languages = Arc::new(LanguageRegistry::test(cx.background_executor.clone()));
-        let adapter = Arc::new(VsCodeBridge::new("/opt/relay".into(), "/run/hub.sock".into()));
+        let adapter = Arc::new(VsCodeBridge::new(
+            "/opt/relay".into(),
+            "/run/hub.sock".into(),
+        ));
         let named = |name: &'static str| language::LanguageName::new_static(name);
         languages.register_test_language(language::LanguageConfig {
             name: "First".into(),
@@ -349,7 +385,10 @@ mod tests {
             ..Default::default()
         });
         cx.run_until_parked();
-        assert!(has_server("Second"), "a language that appears later is covered too");
+        assert!(
+            has_server("Second"),
+            "a language that appears later is covered too"
+        );
         let count = languages
             .lsp_adapters(&named("First"))
             .iter()

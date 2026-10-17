@@ -84,7 +84,9 @@ impl HttpGet for EditorHttp {
                 self.check(&current)?;
                 // Redirects are followed here, not by the client, so that
                 // each hop is checked.
-                let request = self.client.get(current.as_str(), AsyncBody::default(), false);
+                let request = self
+                    .client
+                    .get(current.as_str(), AsyncBody::default(), false);
                 let mut response = within(&self.executor, STALL, request)
                     .await?
                     .map_err(|error| HttpError::Other(format!("{error:#}")))?;
@@ -109,9 +111,10 @@ impl HttpGet for EditorHttp {
                     if Instant::now() > deadline {
                         return Err(HttpError::Other("the download took too long".into()));
                     }
-                    let count = within(&self.executor, STALL, response.body_mut().read(&mut buffer))
-                        .await?
-                        .map_err(HttpError::Io)?;
+                    let count =
+                        within(&self.executor, STALL, response.body_mut().read(&mut buffer))
+                            .await?
+                            .map_err(HttpError::Io)?;
                     if count == 0 {
                         return Ok(());
                     }
@@ -174,16 +177,19 @@ fn is_local_v6(address: &Ipv6Addr) -> bool {
     let first = segments[0];
     // The IPv4 address an IPv6 one carries: `::ffff:a.b.c.d`, `::a.b.c.d` and
     // NAT64's `64:ff9b::a.b.c.d`.
-    let embedded = address.to_ipv4_mapped().or_else(|| address.to_ipv4()).or_else(|| {
-        (segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0]).then(|| {
-            Ipv4Addr::new(
-                (segments[6] >> 8) as u8,
-                segments[6] as u8,
-                (segments[7] >> 8) as u8,
-                segments[7] as u8,
-            )
-        })
-    });
+    let embedded = address
+        .to_ipv4_mapped()
+        .or_else(|| address.to_ipv4())
+        .or_else(|| {
+            (segments[..6] == [0x64, 0xff9b, 0, 0, 0, 0]).then(|| {
+                Ipv4Addr::new(
+                    (segments[6] >> 8) as u8,
+                    segments[6] as u8,
+                    (segments[7] >> 8) as u8,
+                    segments[7] as u8,
+                )
+            })
+        });
     address.is_loopback()
         || address.is_unspecified()
         || (first & 0xfe00) == 0xfc00 // unique local
@@ -205,7 +211,9 @@ mod tests {
     }
 
     #[gpui::test]
-    fn addresses_on_this_machine_or_its_network_are_refused_in_every_notation(cx: &mut gpui::TestAppContext) {
+    fn addresses_on_this_machine_or_its_network_are_refused_in_every_notation(
+        cx: &mut gpui::TestAppContext,
+    ) {
         for url in [
             "https://localhost/x",
             "https://localhost./x",
@@ -259,19 +267,43 @@ mod tests {
     }
 
     #[gpui::test]
-    fn the_registry_the_person_configured_may_be_local_but_nothing_else_is(cx: &mut gpui::TestAppContext) {
+    fn the_registry_the_person_configured_may_be_local_but_nothing_else_is(
+        cx: &mut gpui::TestAppContext,
+    ) {
         let client: Arc<dyn HttpClient> = FakeHttpClient::with_200_response();
         let editor = EditorHttp::new(client, cx.executor(), Some("Registry.Lan.".into()));
-        assert!(editor.check(&Url::parse("http://registry.lan/api").unwrap()).is_ok());
-        assert!(editor.check(&Url::parse("https://registry.lan/api").unwrap()).is_ok());
+        assert!(
+            editor
+                .check(&Url::parse("http://registry.lan/api").unwrap())
+                .is_ok()
+        );
+        assert!(
+            editor
+                .check(&Url::parse("https://registry.lan/api").unwrap())
+                .is_ok()
+        );
         // Its host only, and plain http only for it.
-        assert!(editor.check(&Url::parse("https://other.localhost/api").unwrap()).is_err());
-        assert!(editor.check(&Url::parse("https://10.0.0.5/api").unwrap()).is_err());
-        assert!(editor.check(&Url::parse("http://open-vsx.org/api").unwrap()).is_err());
+        assert!(
+            editor
+                .check(&Url::parse("https://other.localhost/api").unwrap())
+                .is_err()
+        );
+        assert!(
+            editor
+                .check(&Url::parse("https://10.0.0.5/api").unwrap())
+                .is_err()
+        );
+        assert!(
+            editor
+                .check(&Url::parse("http://open-vsx.org/api").unwrap())
+                .is_err()
+        );
     }
 
     /// A client that answers from a table: url -> (status, location, body).
-    fn serving(table: Vec<(&'static str, u16, Option<&'static str>, &'static str)>) -> (Arc<dyn HttpClient>, Arc<Mutex<Vec<String>>>) {
+    fn serving(
+        table: Vec<(&'static str, u16, Option<&'static str>, &'static str)>,
+    ) -> (Arc<dyn HttpClient>, Arc<Mutex<Vec<String>>>) {
         let asked = Arc::new(Mutex::new(Vec::new()));
         let log = asked.clone();
         let client = FakeHttpClient::create(move |request| {
@@ -283,10 +315,17 @@ mod tests {
                 request.extensions().get::<http_client::RedirectPolicy>(),
                 Some(http_client::RedirectPolicy::NoFollow)
             );
-            log.lock().unwrap().push(if leaves_redirects_to_us { url.clone() } else { format!("{url} (client follows redirects)") });
+            log.lock().unwrap().push(if leaves_redirects_to_us {
+                url.clone()
+            } else {
+                format!("{url} (client follows redirects)")
+            });
             let found = table.iter().find(|(known, ..)| *known == url).cloned();
             async move {
-                let (status, location, body) = found.map_or((404, None, ""), |(_, status, location, body)| (status, location, body));
+                let (status, location, body) = found
+                    .map_or((404, None, ""), |(_, status, location, body)| {
+                        (status, location, body)
+                    });
                 let mut response = Response::builder().status(status);
                 if let Some(location) = location {
                     response = response.header("Location", location);
@@ -297,7 +336,11 @@ mod tests {
         (client, asked)
     }
 
-    fn fetch(client: Arc<dyn HttpClient>, url: &str, cx: &gpui::TestAppContext) -> Result<String, HttpError> {
+    fn fetch(
+        client: Arc<dyn HttpClient>,
+        url: &str,
+        cx: &gpui::TestAppContext,
+    ) -> Result<String, HttpError> {
         let mut out = Vec::new();
         EditorHttp::new(client, cx.executor(), None).get(url, 1000, &mut out)?;
         Ok(String::from_utf8(out).unwrap())
@@ -307,19 +350,38 @@ mod tests {
     fn redirects_are_followed_and_each_hop_is_checked(cx: &mut gpui::TestAppContext) {
         // To another public host, with a relative Location too.
         let (client, asked) = serving(vec![
-            ("https://a.example/start", 302, Some("https://cdn.example/file"), ""),
+            (
+                "https://a.example/start",
+                302,
+                Some("https://cdn.example/file"),
+                "",
+            ),
             ("https://cdn.example/file", 301, Some("/final"), ""),
             ("https://cdn.example/final", 200, None, "the file"),
         ]);
-        assert_eq!(fetch(client, "https://a.example/start", cx).unwrap(), "the file");
+        assert_eq!(
+            fetch(client, "https://a.example/start", cx).unwrap(),
+            "the file"
+        );
         let asked = asked.lock().unwrap();
         assert_eq!(asked.len(), 3);
-        assert!(asked.iter().all(|url| !url.contains("client follows")), "{asked:?}");
+        assert!(
+            asked.iter().all(|url| !url.contains("client follows")),
+            "{asked:?}"
+        );
 
         // To the metadata service, or to plain http: refused before it is asked.
-        for target in ["http://169.254.169.254/latest", "https://169.254.169.254/latest", "https://127.1/x", "http://cdn.example/file"] {
+        for target in [
+            "http://169.254.169.254/latest",
+            "https://169.254.169.254/latest",
+            "https://127.1/x",
+            "http://cdn.example/file",
+        ] {
             let (client, asked) = serving(vec![("https://a.example/start", 302, Some(target), "")]);
-            assert!(fetch(client, "https://a.example/start", cx).is_err(), "{target}");
+            assert!(
+                fetch(client, "https://a.example/start", cx).is_err(),
+                "{target}"
+            );
             assert_eq!(asked.lock().unwrap().len(), 1, "{target} was not asked for");
         }
     }
@@ -337,9 +399,15 @@ mod tests {
     #[gpui::test]
     fn statuses_and_oversize_bodies_are_reported(cx: &mut gpui::TestAppContext) {
         let (client, _) = serving(vec![("https://a.example/gone", 404, None, "")]);
-        assert!(matches!(fetch(client, "https://a.example/gone", cx), Err(HttpError::Status(404))));
+        assert!(matches!(
+            fetch(client, "https://a.example/gone", cx),
+            Err(HttpError::Status(404))
+        ));
         let big: &'static str = Box::leak("x".repeat(2000).into_boxed_str());
         let (client, _) = serving(vec![("https://a.example/big", 200, None, big)]);
-        assert!(matches!(fetch(client, "https://a.example/big", cx), Err(HttpError::TooLarge { .. })));
+        assert!(matches!(
+            fetch(client, "https://a.example/big", cx),
+            Err(HttpError::TooLarge { .. })
+        ));
     }
 }

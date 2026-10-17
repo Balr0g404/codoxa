@@ -1,21 +1,22 @@
 //! What the editor answers when a VS Code extension asks the person
 //! something: messages with buttons, input boxes, quick picks, file dialogs,
-//! the clipboard, links, opening and saving documents.
+//! the clipboard, links, opening and saving documents, the workspace folders
+//! and a document's language.
 //!
 //! Each question is shown in the active window; with none open, it is
-//! dismissed (the extension sees "nothing chosen"), never queued. Questions
-//! that cannot be answered here yet (saving a document under another name,
-//! changing the workspace folders, a document's language) are dismissed.
+//! dismissed (the extension sees "nothing chosen"), never queued.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use editor::Editor;
 use gpui::{
     App, ClipboardItem, Context, DismissEvent, Entity, EventEmitter, FocusHandle, Focusable,
     ParentElement, PathPromptOptions, PromptButton, PromptLevel, Render, SharedString, Styled,
     Task, WeakEntity, Window,
 };
+use language::{Bias, PointUtf16, Unclipped};
 use native_osscode_api::workspace::Uri;
 use native_osscode_api::{Answer, Ask, MessageSeverity, QuickPickItem};
 use picker::{Picker, PickerDelegate};
@@ -41,22 +42,24 @@ fn shown(text: &str) -> String {
 /// Answers "dismissed" if it is dropped before the question was answered: a
 /// modal that was never built (another one was open), a task cancelled with its
 /// window. An extension waiting on a question must always hear back.
-struct Dismissed(Option<Reply>);
+/// It answers with the dismissal that fits the question (nothing chosen, not
+/// done, no text).
+struct Dismissed(Option<(Reply, Answer)>);
 
 impl Drop for Dismissed {
     fn drop(&mut self) {
-        if let Some(reply) = self.0.take() {
-            reply(Answer::Choices(Vec::new()));
+        if let Some((reply, dismissed)) = self.0.take() {
+            reply(dismissed);
         }
     }
 }
 
 /// Shows `ask` and calls `reply` with the answer.
 pub(crate) fn ask(cx: &mut App, ask: Ask, reply: Reply) {
-    let guard = Dismissed(Some(reply));
+    let guard = Dismissed(Some((reply, ask.dismissed())));
     let reply: Reply = Box::new(move |answer| {
         let mut guard = guard;
-        if let Some(reply) = guard.0.take() {
+        if let Some((reply, _)) = guard.0.take() {
             reply(answer);
         }
     });
@@ -99,8 +102,9 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
             validation_message,
         } => with_workspace(cx, reply, move |workspace, window, cx, reply| {
             if workspace.has_active_modal(window, cx) {
-                // Not on top of what the user is doing: the question is dismissed.
-                reply(Answer::Choices(Vec::new()));
+                // Not on top of what the user is doing: the question is
+                // dismissed (dropping the reply says so).
+                drop(reply);
                 return;
             }
             workspace.toggle_modal(window, cx, move |window, cx| {
@@ -124,8 +128,9 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
             placeholder,
         } => with_workspace(cx, reply, move |workspace, window, cx, reply| {
             if workspace.has_active_modal(window, cx) {
-                // Not on top of what the user is doing: the question is dismissed.
-                reply(Answer::Choices(Vec::new()));
+                // Not on top of what the user is doing: the question is
+                // dismissed (dropping the reply says so).
+                drop(reply);
                 return;
             }
             workspace.toggle_modal(window, cx, move |window, cx| {
@@ -179,15 +184,83 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
             })
             .detach();
         }
-        Ask::ShowDocument { uri, .. } => {
+        Ask::ShowDocument { uri, selection, .. } => {
             if uri.scheme() != "file" {
                 return reply(Answer::Done(false));
             }
             let path = PathBuf::from(uri.fs_path(false));
             with_workspace(cx, reply, move |workspace, window, cx, reply| {
                 let open = workspace.open_abs_path(path, OpenOptions::default(), window, cx);
-                cx.spawn(async move |_, _| reply(Answer::Done(open.await.is_ok())))
-                    .detach();
+                cx.spawn_in(window, async move |_, cx| {
+                    let item = open.await;
+                    let shown = item.is_ok();
+                    if let (Ok(item), Some(selection)) = (item, selection)
+                        && let Some(editor) = item.downcast::<Editor>()
+                    {
+                        cx.update(|window, cx| select(&editor, &selection, window, cx))
+                            .log_err();
+                    }
+                    reply(Answer::Done(shown));
+                })
+                .detach();
+            });
+        }
+        Ask::SaveDocumentAs { uri } => {
+            if uri.scheme() != "file" {
+                return reply(Answer::Uris(Vec::new()));
+            }
+            let path = PathBuf::from(uri.fs_path(false));
+            with_workspace(cx, reply, move |workspace, window, cx, reply| {
+                let open =
+                    workspace.open_abs_path(path.clone(), OpenOptions::default(), window, cx);
+                let project = workspace.project().clone();
+                cx.spawn_in(window, async move |_, cx| {
+                    let answer = save_as(path, project, open, cx).await;
+                    reply(Answer::Uris(answer.into_iter().collect()));
+                })
+                .detach();
+            });
+        }
+        Ask::UpdateWorkspaceFolders {
+            start,
+            delete_count,
+            add,
+        } => with_workspace(
+            cx,
+            reply,
+            move |workspace, _window, cx, reply| match update_folders(
+                workspace,
+                start,
+                delete_count,
+                &add,
+                cx,
+            ) {
+                None => reply(Answer::Done(false)),
+                Some(opening) => cx
+                    .spawn(async move |_, _| {
+                        let mut all = true;
+                        for task in opening {
+                            all &= task.await.log_err().is_some();
+                        }
+                        reply(Answer::Done(all));
+                    })
+                    .detach(),
+            },
+        ),
+        Ask::SetLanguage { uri, language_id } => {
+            if uri.scheme() != "file" {
+                return reply(Answer::Done(false));
+            }
+            let path = PathBuf::from(uri.fs_path(false));
+            with_workspace(cx, reply, move |workspace, window, cx, reply| {
+                let open = workspace.open_abs_path(path, OpenOptions::default(), window, cx);
+                let project = workspace.project().clone();
+                cx.spawn_in(window, async move |_, cx| {
+                    reply(Answer::Done(
+                        set_language(project, open, &language_id, cx).await,
+                    ));
+                })
+                .detach();
             });
         }
         Ask::SaveDocuments { uri, .. } => {
@@ -221,11 +294,202 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
             });
         }
         Ask::ExecuteCommand { command, .. } => editor_command(cx, &command, reply),
-        // Not answered yet: the extension sees them dismissed.
-        other @ (Ask::SaveDocumentAs { .. }
-        | Ask::UpdateWorkspaceFolders { .. }
-        | Ask::SetLanguage { .. }) => reply(other.dismissed()),
     }
+}
+
+/// Selects `selection` (a VS Code range: lines and UTF-16 columns) in `editor`
+/// and scrolls to it.
+fn select(
+    editor: &Entity<Editor>,
+    selection: &native_osscode_workspace::Range,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    editor.update(cx, |editor, cx| {
+        let snapshot = editor.buffer().read(cx).snapshot(cx);
+        let point = |position: &native_osscode_workspace::Position, bias: Bias| {
+            let clipped = snapshot.clip_point_utf16(
+                Unclipped(PointUtf16::new(position.line, position.character)),
+                bias,
+            );
+            snapshot.point_utf16_to_point(clipped)
+        };
+        let (a, b) = (
+            point(&selection.start, Bias::Left),
+            point(&selection.end, Bias::Right),
+        );
+        let (start, end) = if a <= b { (a, b) } else { (b, a) };
+        editor.go_to_singleton_buffer_range(start..end, window, cx);
+    });
+}
+
+/// Saves the document that `open` is opening under a name the person picks in
+/// the system's dialog; the new path, or `None` when they gave up or it could
+/// not be saved. (Saving again under the same name is a save, and is answered.)
+async fn save_as(
+    path: PathBuf,
+    project: Entity<project::Project>,
+    open: Task<anyhow::Result<Box<dyn workspace::item::ItemHandle>>>,
+    cx: &mut gpui::AsyncWindowContext,
+) -> Option<Uri> {
+    let item = open.await.log_err()?;
+    let editor = item.downcast::<Editor>()?;
+    let buffer = editor.read_with(cx, |editor, cx| editor.buffer().read(cx).as_singleton())?;
+    let directory = path.parent().map(PathBuf::from).unwrap_or_default();
+    let suggested = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned());
+    let chosen = cx
+        .update(|_, cx| cx.prompt_for_new_path(&directory, suggested.as_deref()))
+        .ok()?
+        .await
+        .ok()?
+        .log_err()??;
+    let (worktree, relative) = project
+        .update(cx, |project, cx| {
+            project.find_or_create_worktree(&chosen, false, cx)
+        })
+        .await
+        .log_err()?;
+    let worktree_id = worktree.read_with(cx, |worktree, _| worktree.id());
+    project
+        .update(cx, |project, cx| {
+            project.save_buffer_as(
+                buffer,
+                project::ProjectPath {
+                    worktree_id,
+                    path: relative,
+                },
+                cx,
+            )
+        })
+        .await
+        .log_err()?;
+    Some(Uri::file(&chosen.to_string_lossy(), false))
+}
+
+/// `updateWorkspaceFolders(start, deleteCount, ...add)`: the visible folders
+/// from `start` are removed (`delete_count` of them, all the rest when it is
+/// not given) and the new ones are added after what stays: Codoxa keeps its
+/// folders in the order they were opened, so `start` places the removals only.
+/// Refused, as VS Code does, when there is nothing to do, a folder to add is
+/// not a local one, appears twice or is already open. The folders' names are
+/// not kept (Codoxa names a folder after its directory). Starts the work and
+/// returns what to wait for, or `None` when it was refused.
+fn update_folders(
+    workspace: &mut Workspace,
+    start: u32,
+    delete_count: Option<u32>,
+    add: &[(Uri, Option<String>)],
+    cx: &mut Context<Workspace>,
+) -> Option<Vec<Task<anyhow::Result<()>>>> {
+    let project = workspace.project().clone();
+    let current: Vec<(project::WorktreeId, PathBuf)> = project
+        .read(cx)
+        .visible_worktrees(cx)
+        .map(|worktree| {
+            let worktree = worktree.read(cx);
+            (worktree.id(), worktree.abs_path().to_path_buf())
+        })
+        .collect();
+    let start = start as usize;
+    if start > current.len() {
+        return None;
+    }
+    let end = delete_count.map_or(current.len(), |count| {
+        (start + count as usize).min(current.len())
+    });
+    if start == end && add.is_empty() {
+        return None;
+    }
+    let mut wanted: Vec<PathBuf> = Vec::new();
+    for (uri, _name) in add {
+        if uri.scheme() != "file" {
+            return None;
+        }
+        let path = PathBuf::from(uri.fs_path(false));
+        let staying = current
+            .iter()
+            .enumerate()
+            .any(|(index, (_, open))| (index < start || index >= end) && *open == path);
+        if staying || wanted.contains(&path) {
+            return None;
+        }
+        wanted.push(path);
+    }
+    Some(project.update(cx, |project, cx| {
+        for (id, _) in &current[start..end] {
+            project.remove_worktree(*id, cx);
+        }
+        wanted
+            .into_iter()
+            .map(|path| {
+                let opening = project.find_or_create_worktree(path, true, cx);
+                cx.background_spawn(async move { opening.await.map(|_| ()) })
+            })
+            .collect()
+    }))
+}
+
+/// The name Zed gives the language that VS Code calls `language_id`, for the
+/// ids that differ; the others are matched by name, ignoring case and
+/// punctuation.
+fn zed_language_name(language_id: &str) -> &str {
+    match language_id {
+        "javascriptreact" => "JavaScript",
+        "typescriptreact" => "TSX",
+        "shellscript" => "Shell Script",
+        "plaintext" => "Plain Text",
+        "csharp" => "C#",
+        "cpp" => "C++",
+        "fsharp" => "F#",
+        "makefile" => "Make",
+        "jade" => "Pug",
+        "objective-c" => "Objective-C",
+        "objective-cpp" => "Objective-C++",
+        other => other,
+    }
+}
+
+fn letters(name: &str) -> String {
+    name.chars()
+        .filter(|character| character.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Gives the document the language whose id (VS Code's, `python`) or name
+/// (Zed's, `Python`) is `language_id`.
+async fn set_language(
+    project: Entity<project::Project>,
+    open: Task<anyhow::Result<Box<dyn workspace::item::ItemHandle>>>,
+    language_id: &str,
+    cx: &mut gpui::AsyncWindowContext,
+) -> bool {
+    let Some(item) = open.await.log_err() else {
+        return false;
+    };
+    let Some(buffer) = item.downcast::<Editor>().and_then(|editor| {
+        editor.read_with(cx, |editor, cx| editor.buffer().read(cx).as_singleton())
+    }) else {
+        return false;
+    };
+    let registry = project.read_with(cx, |project, _| project.languages().clone());
+    let wanted = letters(zed_language_name(language_id));
+    let Some(name) = registry
+        .language_names()
+        .into_iter()
+        .find(|name| letters(name.as_ref()) == wanted)
+    else {
+        return false;
+    };
+    let Some(language) = registry.language_for_name(name.as_ref()).await.log_err() else {
+        return false;
+    };
+    project.update(cx, |project, cx| {
+        project.set_language_for_buffer(&buffer, language, cx)
+    });
+    true
 }
 
 /// The Zed action that does what a VS Code command does, for the commands
@@ -282,7 +546,7 @@ fn with_workspace(
         .and_then(|window| window.downcast::<MultiWorkspace>())
     else {
         // Nothing to show it in: the answer of someone who is not there.
-        reply(Answer::Choices(Vec::new()));
+        drop(reply);
         return;
     };
     let mut slot = Some((reply, then));
@@ -690,6 +954,15 @@ mod tests {
     }
 
     async fn window(cx: &mut TestAppContext) -> &mut VisualTestContext {
+        window_with(cx, serde_json::json!({}), &[]).await.1
+    }
+
+    /// A window on a project made of `tree` (a fake file system), opened on `roots`.
+    async fn window_with<'a>(
+        cx: &'a mut TestAppContext,
+        tree: serde_json::Value,
+        roots: &[&str],
+    ) -> (Entity<MultiWorkspace>, &'a mut VisualTestContext) {
         let app_state = cx.update(|cx| {
             let app_state = AppState::test(cx);
             settings::init(cx);
@@ -698,10 +971,198 @@ mod tests {
             workspace::init(app_state.clone(), cx);
             app_state
         });
-        let project = Project::test(app_state.fs.clone(), [], cx).await;
-        let (_multi_workspace, cx) =
-            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
-        cx
+        app_state.fs.as_fake().insert_tree("/", tree).await;
+        let project = Project::test(
+            app_state.fs.clone(),
+            roots.iter().map(std::path::Path::new),
+            cx,
+        )
+        .await;
+        cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx))
+    }
+
+    fn file(path: &str) -> Uri {
+        Uri::file(path, false)
+    }
+
+    #[gpui::test]
+    async fn showing_a_document_selects_the_range_asked_for(cx: &mut TestAppContext) {
+        let (multi, cx) = window_with(
+            cx,
+            serde_json::json!({ "w": { "a.txt": "hello\nwörld again\n" } }),
+            &["/w"],
+        )
+        .await;
+        let (answer, reply) = capture();
+        let position = |line, character| native_osscode_workspace::Position { line, character };
+        cx.update(|_, cx| {
+            ask(
+                cx,
+                Ask::ShowDocument {
+                    uri: file("/w/a.txt"),
+                    selection: Some(native_osscode_workspace::Range {
+                        start: position(1, 0),
+                        end: position(1, 5),
+                    }),
+                    preserve_focus: false,
+                    preview: true,
+                },
+                reply,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(*answer.borrow(), Some(Answer::Done(true)));
+        let selected = multi.update_in(cx, |multi, _, cx| {
+            let workspace = multi.workspace().clone();
+            workspace.update(cx, |workspace, cx| {
+                let editor = workspace.active_item_as::<Editor>(cx).expect("an editor");
+                editor.update(cx, |editor, cx| {
+                    let snapshot = editor.buffer().read(cx).snapshot(cx);
+                    let range = editor
+                        .selections
+                        .newest::<language::Point>(&editor.display_snapshot(cx))
+                        .range();
+                    snapshot.text_for_range(range).collect::<String>()
+                })
+            })
+        });
+        assert_eq!(selected, "wörld");
+    }
+
+    #[gpui::test]
+    async fn saving_under_another_name_answers_with_the_new_path_or_nothing(
+        cx: &mut TestAppContext,
+    ) {
+        let (_multi, cx) = window_with(
+            cx,
+            serde_json::json!({ "w": { "a.txt": "hello\n" } }),
+            &["/w"],
+        )
+        .await;
+        for (chosen, expected) in [(Some("/w/b.txt"), vec![file("/w/b.txt")]), (None, vec![])] {
+            let (answer, reply) = capture();
+            cx.update(|_, cx| {
+                ask(
+                    cx,
+                    Ask::SaveDocumentAs {
+                        uri: file("/w/a.txt"),
+                    },
+                    reply,
+                )
+            });
+            cx.run_until_parked();
+            cx.simulate_new_path_selection(|_| chosen.map(std::path::PathBuf::from));
+            cx.run_until_parked();
+            assert_eq!(*answer.borrow(), Some(Answer::Uris(expected)), "{chosen:?}");
+        }
+    }
+
+    #[gpui::test]
+    async fn the_workspace_folders_can_be_replaced(cx: &mut TestAppContext) {
+        let (multi, cx) = window_with(
+            cx,
+            serde_json::json!({ "a": {}, "b": {}, "c": {} }),
+            &["/a", "/b"],
+        )
+        .await;
+        let (answer, reply) = capture();
+        cx.update(|_, cx| {
+            ask(
+                cx,
+                Ask::UpdateWorkspaceFolders {
+                    start: 0,
+                    delete_count: Some(1),
+                    add: vec![(file("/c"), None)],
+                },
+                reply,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(*answer.borrow(), Some(Answer::Done(true)));
+        let folders: Vec<String> = multi.update_in(cx, |multi, _, cx| {
+            let project = multi.workspace().read(cx).project().clone();
+            let project = project.read(cx);
+            project
+                .visible_worktrees(cx)
+                .map(|worktree| worktree.read(cx).abs_path().to_string_lossy().into_owned())
+                .collect()
+        });
+        assert_eq!(folders, vec!["/b".to_string(), "/c".to_string()]);
+        // Nothing starts past the end.
+        let (answer, reply) = capture();
+        cx.update(|_, cx| {
+            ask(
+                cx,
+                Ask::UpdateWorkspaceFolders {
+                    start: 9,
+                    delete_count: None,
+                    add: vec![],
+                },
+                reply,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(*answer.borrow(), Some(Answer::Done(false)));
+    }
+
+    #[gpui::test]
+    async fn a_document_takes_the_language_asked_for_by_its_vscode_id(cx: &mut TestAppContext) {
+        let (multi, cx) = window_with(
+            cx,
+            serde_json::json!({ "w": { "a.txt": "x = 1\n" } }),
+            &["/w"],
+        )
+        .await;
+        let registry = multi.update_in(cx, |multi, _, cx| {
+            let project = multi.workspace().read(cx).project().clone();
+            project.read(cx).languages().clone()
+        });
+        registry.add(Arc::new(language::Language::new(
+            language::LanguageConfig {
+                name: "Python".into(),
+                ..Default::default()
+            },
+            None,
+        )));
+        let (answer, reply) = capture();
+        cx.update(|_, cx| {
+            ask(
+                cx,
+                Ask::SetLanguage {
+                    uri: file("/w/a.txt"),
+                    language_id: "python".into(),
+                },
+                reply,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(*answer.borrow(), Some(Answer::Done(true)));
+        let name = multi.update_in(cx, |multi, _, cx| {
+            let workspace = multi.workspace().clone();
+            workspace.update(cx, |workspace, cx| {
+                let editor = workspace.active_item_as::<Editor>(cx).expect("an editor");
+                let buffer = editor.read(cx).buffer().read(cx).as_singleton().unwrap();
+                buffer
+                    .read(cx)
+                    .language()
+                    .map(|language| language.name().to_string())
+            })
+        });
+        assert_eq!(name.as_deref(), Some("Python"));
+        // A language that does not exist is refused.
+        let (answer, reply) = capture();
+        cx.update(|_, cx| {
+            ask(
+                cx,
+                Ask::SetLanguage {
+                    uri: file("/w/a.txt"),
+                    language_id: "klingon".into(),
+                },
+                reply,
+            )
+        });
+        cx.run_until_parked();
+        assert_eq!(*answer.borrow(), Some(Answer::Done(false)));
     }
 
     #[gpui::test]
@@ -827,6 +1288,146 @@ mod tests {
     }
 
     #[gpui::test]
+    async fn with_no_window_every_question_gets_the_dismissal_that_fits_it(
+        cx: &mut TestAppContext,
+    ) {
+        let asks = vec![
+            Ask::InputBox {
+                title: None,
+                prompt: None,
+                value: None,
+                placeholder: None,
+                password: false,
+                validation_message: None,
+            },
+            Ask::SaveDocumentAs {
+                uri: file("/w/a.txt"),
+            },
+            Ask::SetLanguage {
+                uri: file("/w/a.txt"),
+                language_id: "python".into(),
+            },
+            Ask::UpdateWorkspaceFolders {
+                start: 0,
+                delete_count: None,
+                add: vec![(file("/x"), None)],
+            },
+            Ask::ShowDocument {
+                uri: file("/w/a.txt"),
+                selection: None,
+                preserve_focus: false,
+                preview: false,
+            },
+        ];
+        for each in asks {
+            let expected = each.dismissed();
+            let (answer, reply) = capture();
+            cx.update(|cx| ask(cx, each.clone(), reply));
+            cx.run_until_parked();
+            assert_eq!(*answer.borrow(), Some(expected), "{each:?}");
+        }
+    }
+
+    #[gpui::test]
+    async fn saving_again_under_the_same_name_is_answered(cx: &mut TestAppContext) {
+        let (_multi, cx) = window_with(
+            cx,
+            serde_json::json!({ "w": { "a.txt": "hello\n" } }),
+            &["/w"],
+        )
+        .await;
+        let (answer, reply) = capture();
+        cx.update(|_, cx| {
+            ask(
+                cx,
+                Ask::SaveDocumentAs {
+                    uri: file("/w/a.txt"),
+                },
+                reply,
+            )
+        });
+        cx.run_until_parked();
+        cx.simulate_new_path_selection(|_| Some(std::path::PathBuf::from("/w/a.txt")));
+        cx.run_until_parked();
+        assert_eq!(*answer.borrow(), Some(Answer::Uris(vec![file("/w/a.txt")])));
+    }
+
+    #[gpui::test]
+    async fn workspace_folder_changes_that_vscode_refuses_are_refused(cx: &mut TestAppContext) {
+        let (_multi, cx) = window_with(cx, serde_json::json!({ "a": {}, "b": {} }), &["/a"]).await;
+        let cases = vec![
+            // nothing to do
+            (0, Some(0), vec![]),
+            // already open
+            (1, Some(0), vec![file("/a")]),
+            // twice
+            (1, Some(0), vec![file("/b"), file("/b")]),
+            // not a local folder
+            (
+                1,
+                Some(0),
+                vec![Uri::parse("https://example.com/x").unwrap()],
+            ),
+        ];
+        for (start, count, add) in cases {
+            let (answer, reply) = capture();
+            let add: Vec<_> = add.into_iter().map(|uri| (uri, None)).collect();
+            cx.update(|_, cx| {
+                ask(
+                    cx,
+                    Ask::UpdateWorkspaceFolders {
+                        start,
+                        delete_count: count,
+                        add: add.clone(),
+                    },
+                    reply,
+                )
+            });
+            cx.run_until_parked();
+            assert_eq!(*answer.borrow(), Some(Answer::Done(false)), "{add:?}");
+        }
+    }
+
+    #[gpui::test]
+    async fn vscode_ids_that_differ_from_zeds_names_are_mapped(cx: &mut TestAppContext) {
+        let (multi, cx) =
+            window_with(cx, serde_json::json!({ "w": { "a.txt": "x\n" } }), &["/w"]).await;
+        let registry = multi.update_in(cx, |multi, _, cx| {
+            multi
+                .workspace()
+                .read(cx)
+                .project()
+                .read(cx)
+                .languages()
+                .clone()
+        });
+        for name in ["Plain Text", "C++"] {
+            registry.add(Arc::new(language::Language::new(
+                language::LanguageConfig {
+                    name: name.into(),
+                    ..Default::default()
+                },
+                None,
+            )));
+        }
+        for id in ["plaintext", "cpp"] {
+            let (answer, reply) = capture();
+            cx.update(|_, cx| {
+                ask(
+                    cx,
+                    Ask::SetLanguage {
+                        uri: file("/w/a.txt"),
+                        language_id: id.into(),
+                    },
+                    reply,
+                )
+            });
+            cx.run_until_parked();
+            assert_eq!(*answer.borrow(), Some(Answer::Done(true)), "{id}");
+        }
+    }
+
+    #[gpui::test]
     async fn an_input_box_answers_with_what_was_typed(cx: &mut TestAppContext) {
         let cx = window(cx).await;
         let (answer, reply) = capture();
@@ -894,8 +1495,15 @@ mod tests {
         let (second, reply) = capture();
         cx.update(|_, cx| ask(cx, question(), reply));
         cx.run_until_parked();
-        assert_eq!(*second.borrow(), Some(Answer::Choices(vec![])), "told, not left waiting");
-        assert!(first.borrow().is_none(), "the user's question is still there");
+        assert_eq!(
+            *second.borrow(),
+            Some(Answer::Text(None)),
+            "told, not left waiting"
+        );
+        assert!(
+            first.borrow().is_none(),
+            "the user's question is still there"
+        );
         cx.dispatch_action(menu::Confirm);
         cx.run_until_parked();
         assert_eq!(*first.borrow(), Some(Answer::Text(Some("x".into()))));

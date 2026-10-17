@@ -177,9 +177,7 @@ impl PickerDelegate for InstallDelegate {
     }
 
     fn dismissed(&mut self, _window: &mut Window, cx: &mut Context<Picker<Self>>) {
-        self.modal
-            .update(cx, |_, cx| cx.emit(DismissEvent))
-            .ok();
+        self.modal.update(cx, |_, cx| cx.emit(DismissEvent)).ok();
     }
 
     fn render_match(
@@ -200,7 +198,11 @@ impl PickerDelegate for InstallDelegate {
             found.extension,
             downloads(found.download_count),
             found.version,
-            if found.pre_release { " · pre-release" } else { "" },
+            if found.pre_release {
+                " · pre-release"
+            } else {
+                ""
+            },
         );
         Some(
             ListItem::new(index)
@@ -214,16 +216,32 @@ impl PickerDelegate for InstallDelegate {
                                 .gap_2()
                                 .child(Label::new(title))
                                 .when(found.verified, |row| {
-                                    row.child(Label::new("verified").color(Color::Success).size(LabelSize::Small))
+                                    row.child(
+                                        Label::new("verified")
+                                            .color(Color::Success)
+                                            .size(LabelSize::Small),
+                                    )
                                 })
                                 .when(found.deprecated, |row| {
-                                    row.child(Label::new("deprecated").color(Color::Warning).size(LabelSize::Small))
+                                    row.child(
+                                        Label::new("deprecated")
+                                            .color(Color::Warning)
+                                            .size(LabelSize::Small),
+                                    )
                                 })
                                 .when(installed, |row| {
-                                    row.child(Label::new("installed").color(Color::Accent).size(LabelSize::Small))
+                                    row.child(
+                                        Label::new("installed")
+                                            .color(Color::Accent)
+                                            .size(LabelSize::Small),
+                                    )
                                 }),
                         )
-                        .child(Label::new(summary).color(Color::Muted).size(LabelSize::Small))
+                        .child(
+                            Label::new(summary)
+                                .color(Color::Muted)
+                                .size(LabelSize::Small),
+                        )
                         .when_some(found.description.clone(), |column, description| {
                             column.child(
                                 Label::new(description)

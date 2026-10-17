@@ -122,7 +122,9 @@ fn check_in_step(runtime_copy: Option<&str>, buffer_text: &str) -> Result<()> {
         Some(_) => Err(anyhow!(
             "the language server has not caught up with the latest edits; try again"
         )),
-        None => Err(anyhow!("the document was closed in the language server; try again")),
+        None => Err(anyhow!(
+            "the document was closed in the language server; try again"
+        )),
     }
 }
 
