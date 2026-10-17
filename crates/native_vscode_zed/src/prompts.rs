@@ -588,8 +588,9 @@ impl PickerDelegate for QuickPickDelegate {
     }
 
     fn confirm(&mut self, secondary: bool, _window: &mut Window, cx: &mut Context<Picker<Self>>) {
+        // Nothing matches the filter: Enter does nothing, as in VS Code.
         let Some(&index) = self.matches.get(self.selected_index) else {
-            return self.finish(Vec::new(), cx);
+            return;
         };
         if self.items[index].separator {
             return;
@@ -785,6 +786,8 @@ mod tests {
                 "workbench.action.quickOpen",
                 "workbench.action.findInFiles",
                 "workbench.action.openSettings",
+                "workbench.action.openSettingsJson",
+                "workbench.view.extensions",
                 "workbench.action.openGlobalKeybindings",
                 "workbench.action.toggleSidebarVisibility",
                 "editor.action.formatDocument",
@@ -933,6 +936,33 @@ mod tests {
         cx.dispatch_action(menu::Confirm);
         cx.run_until_parked();
         assert_eq!(*answer.borrow(), Some(Answer::Choices(vec![2])));
+    }
+
+    #[gpui::test]
+    async fn enter_on_a_filter_that_matches_nothing_keeps_the_pick_open(cx: &mut TestAppContext) {
+        let cx = window(cx).await;
+        let (answer, reply) = capture();
+        cx.update(|_, cx| {
+            ask(
+                cx,
+                Ask::QuickPick {
+                    items: pick_items(&["apple", "banana"]),
+                    can_pick_many: false,
+                    title: None,
+                    placeholder: None,
+                },
+                reply,
+            )
+        });
+        cx.run_until_parked();
+        cx.simulate_input("zzzz");
+        cx.run_until_parked();
+        cx.dispatch_action(menu::Confirm);
+        cx.run_until_parked();
+        assert!(answer.borrow().is_none(), "still waiting for a choice");
+        cx.dispatch_action(menu::Cancel);
+        cx.run_until_parked();
+        assert_eq!(*answer.borrow(), Some(Answer::Choices(vec![])));
     }
 
     #[gpui::test]

@@ -25,7 +25,9 @@ pub struct ProcessSample {
     pub label: String,
     /// Share of the whole machine's processing power, in percent.
     pub cpu_percent: f32,
-    /// Resident memory, in bytes.
+    /// Proportional memory on Linux (shared pages divided among the processes
+    /// that share them, so a total is not inflated by what is mapped twice);
+    /// resident memory elsewhere. In bytes.
     pub memory_bytes: u64,
 }
 
@@ -199,6 +201,24 @@ pub fn format_cpu(percent: f32) -> String {
     }
 }
 
+/// The `Pss:` line of a `/proc/PID/smaps_rollup`, in bytes.
+pub fn parse_pss(rollup: &str) -> Option<u64> {
+    let line = rollup.lines().find(|line| line.starts_with("Pss:"))?;
+    let kilobytes: u64 = line.split_whitespace().nth(1)?.parse().ok()?;
+    kilobytes.checked_mul(1024)
+}
+
+/// What a process really costs, where the system says it (Linux).
+#[cfg(target_os = "linux")]
+fn proportional_memory(pid: u32) -> Option<u64> {
+    parse_pss(&std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).ok()?)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn proportional_memory(_pid: u32) -> Option<u64> {
+    None
+}
+
 /// Reads the processes below `root` from the system.
 struct Reader {
     system: System,
@@ -243,7 +263,7 @@ impl Reader {
                 Self::kind(),
             );
         }
-        let table: HashMap<u32, RawProcess> = self
+        let mut table: HashMap<u32, RawProcess> = self
             .system
             .processes()
             .iter()
@@ -266,6 +286,18 @@ impl Reader {
                 )
             })
             .collect();
+        // Resident memory counts a page every process maps; the proportional
+        // figure is what the tree adds up to. Only the listed processes are read.
+        for pid in descendants(&table, self.root.as_u32())
+            .into_iter()
+            .take(MAX_PROCESSES)
+        {
+            if let Some(process) = table.get_mut(&pid)
+                && let Some(memory) = proportional_memory(pid)
+            {
+                process.memory = memory;
+            }
+        }
         let sample = sample_from(&table, self.root.as_u32(), self.cores)?;
         if rescan {
             self.known = descendants(&table, self.root.as_u32())
@@ -378,6 +410,14 @@ impl PerfMonitor {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_proportional_size_is_read_from_a_rollup() {
+        let rollup = "55d0-7ffd [rollup]\nRss:   631652 kB\nPss:   617898 kB\nPss_Anon: 5 kB\n";
+        assert_eq!(super::parse_pss(rollup), Some(617_898 * 1024));
+        assert_eq!(super::parse_pss("Rss: 1 kB\n"), None);
+        assert_eq!(super::parse_pss("Pss: lots kB\n"), None);
+    }
+
     use super::*;
 
     fn process(
