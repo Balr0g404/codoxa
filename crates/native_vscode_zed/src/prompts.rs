@@ -38,8 +38,28 @@ fn shown(text: &str) -> String {
     shown
 }
 
+/// Answers "dismissed" if it is dropped before the question was answered: a
+/// modal that was never built (another one was open), a task cancelled with its
+/// window. An extension waiting on a question must always hear back.
+struct Dismissed(Option<Reply>);
+
+impl Drop for Dismissed {
+    fn drop(&mut self) {
+        if let Some(reply) = self.0.take() {
+            reply(Answer::Choices(Vec::new()));
+        }
+    }
+}
+
 /// Shows `ask` and calls `reply` with the answer.
 pub(crate) fn ask(cx: &mut App, ask: Ask, reply: Reply) {
+    let guard = Dismissed(Some(reply));
+    let reply: Reply = Box::new(move |answer| {
+        let mut guard = guard;
+        if let Some(reply) = guard.0.take() {
+            reply(answer);
+        }
+    });
     // Deferred: this runs inside the extension's notification loop, which may
     // be running while the window is being updated.
     cx.defer(move |cx| answer(cx, ask, reply));
@@ -78,6 +98,11 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
             password,
             validation_message,
         } => with_workspace(cx, reply, move |workspace, window, cx, reply| {
+            if workspace.has_active_modal(window, cx) {
+                // Not on top of what the user is doing: the question is dismissed.
+                reply(Answer::Choices(Vec::new()));
+                return;
+            }
             workspace.toggle_modal(window, cx, move |window, cx| {
                 InputModal::new(
                     title,
@@ -98,6 +123,11 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
             title,
             placeholder,
         } => with_workspace(cx, reply, move |workspace, window, cx, reply| {
+            if workspace.has_active_modal(window, cx) {
+                // Not on top of what the user is doing: the question is dismissed.
+                reply(Answer::Choices(Vec::new()));
+                return;
+            }
             workspace.toggle_modal(window, cx, move |window, cx| {
                 QuickPickModal::new(items, can_pick_many, title, placeholder, reply, window, cx)
             });
@@ -842,6 +872,30 @@ mod tests {
         cx.dispatch_action(menu::Cancel);
         cx.run_until_parked();
         assert_eq!(*answer.borrow(), Some(Answer::Text(None)));
+    }
+
+    #[gpui::test]
+    async fn a_second_question_is_dismissed_and_the_first_stays_open(cx: &mut TestAppContext) {
+        let cx = window(cx).await;
+        let question = || Ask::InputBox {
+            title: None,
+            prompt: None,
+            value: Some("x".into()),
+            placeholder: None,
+            password: false,
+            validation_message: None,
+        };
+        let (first, reply) = capture();
+        cx.update(|_, cx| ask(cx, question(), reply));
+        cx.run_until_parked();
+        let (second, reply) = capture();
+        cx.update(|_, cx| ask(cx, question(), reply));
+        cx.run_until_parked();
+        assert_eq!(*second.borrow(), Some(Answer::Choices(vec![])), "told, not left waiting");
+        assert!(first.borrow().is_none(), "the user's question is still there");
+        cx.dispatch_action(menu::Confirm);
+        cx.run_until_parked();
+        assert_eq!(*first.borrow(), Some(Answer::Text(Some("x".into()))));
     }
 
     fn pick_items(labels: &[&str]) -> Vec<QuickPickItem> {

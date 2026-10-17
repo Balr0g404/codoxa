@@ -308,6 +308,8 @@ def main():
     parser.add_argument("--only", choices=["codoxa", "vscode", "zed"])
     parser.add_argument("--json", help="write every run to this file")
     args = parser.parse_args()
+    if args.idle < args.interval * 4:
+        parser.error("--idle is too short to measure anything")
 
     args.project = os.path.abspath(args.project)
     editors = []
