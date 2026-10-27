@@ -63,6 +63,10 @@ cp -r "$HOST_DIR/runtimes/." "$STAGE/runtimes/"
 find "$STAGE/runtimes" \( -name node_modules -o -name '*.test.*' \) -prune -exec rm -rf {} + 2>/dev/null || true
 cp LICENSE-GPL "$STAGE/" 2>/dev/null || true
 cp docs/beta/README-BETA.md "$STAGE/README-BETA.md"
+# The installer (like Zed's install.sh) and the launcher icon.
+install -m 755 script/install-beta.sh "$STAGE/install.sh"
+mkdir -p "$STAGE/share"
+cp crates/zed/resources/app-icon.png "$STAGE/share/codoxa.png"
 sed -i "s/@VERSION@/$VERSION/g" "$STAGE/README-BETA.md"
 
 # The oldest glibc the binaries run on: the highest version they ask for.

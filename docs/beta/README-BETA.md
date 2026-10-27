@@ -18,8 +18,13 @@ formatters (Prettier), language features, installed from Open VSX.
 ```sh
 tar xzf codoxa-*-linux-x86_64.tar.gz
 cd codoxa-*-linux-x86_64
-./bin/codoxa /path/to/a/small/project
+./install.sh          # installs into ~/.local and adds `codoxa` to ~/.local/bin
+codoxa /path/to/a/small/project
 ```
+
+The installer also adds Codoxa to your applications menu and warns about missing
+libraries or Node.js. `./install.sh --uninstall` removes it. To try Codoxa
+without installing, run `./bin/codoxa /path/to/a/small/project` from this folder.
 
 Codoxa keeps its data in `~/.local/share/codoxa` (never in Zed's folders). To
 try it without touching that, add `--user-data-dir /tmp/codoxa-test`.
