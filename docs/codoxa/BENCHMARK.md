@@ -71,7 +71,7 @@ Performance window; VS Code: `Developer: Open Process Explorer`). The corpus
 run (`docs/codoxa/TESTING.md`, layer 2) reports the memory of each extension's
 runtime and its activation time on the host side.
 
-## Measured (MyDiet, a Laravel project; Linux, release build of Codoxa)
+## Measured (a Laravel project; Linux, release build of Codoxa)
 
 Bare editors, medians of 3 runs after a warm-up (`--open-files 0`):
 
@@ -106,7 +106,7 @@ counts shared pages once per process: 2.0 GB where PSS says 1.6 GB).
 
 - **TypeScript defaults** (`crates/languages/src/vtsls.rs`): tsserver capped at
   3 GB instead of 8, no second syntax-only server, no typings installer. On
-  MyDiet with 20 files open: 1667 MB to 1479 MB PSS (the second tsserver and the
+  the same project with 20 files open: 1667 MB to 1479 MB PSS (the second tsserver and the
   installer were 188 MB). The main tsserver (630 MB) is the project's own size.
   Change them under `lsp.vtsls.settings.typescript` if you want the old behaviour.
 - **Extension hosts**: a Node process running `host.js` costs 14 to 17 MB PSS

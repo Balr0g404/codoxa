@@ -41,10 +41,10 @@ EXTENSIONS_DIR := $(DATA_DIR)/vscode-extensions
 
 .DEFAULT_GOAL := help
 # How crates/native_vscode_zed finds native-osscode-host when pinned (see pin-host).
-HOST_GIT ?= ssh://git@github.com/Balr0g404/native-osscode-host.git
+HOST_GIT ?= https://github.com/Balr0g404/native-osscode-host
 NVZ_TOML := crates/native_vscode_zed/Cargo.toml
 
-.PHONY: help preflight build run install-demo uninstall-demo check test clean-data pin-host unpin-host
+.PHONY: help host-rev preflight build run install-demo uninstall-demo check test clean-data pin-host unpin-host
 
 help: ## Show this help
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-15s %s\n", $$1, $$2}'
@@ -57,6 +57,8 @@ help: ## Show this help
 preflight: ## Check what running Codoxa with VS Code extensions needs
 	@test -f $(HOST_DIR)/runtimes/node/host.js || { echo "native-osscode-host not found in $(HOST_DIR) (set HOST_DIR=...)"; exit 1; }
 	@command -v node >/dev/null || { echo "node is not on PATH: VS Code extensions run under Node"; exit 1; }
+	@rev=$$($(MAKE) -s host-rev); head=$$(git -C $(HOST_DIR) rev-parse HEAD 2>/dev/null); \
+	[ -z "$$rev" ] || [ "$$rev" = "$$head" ] || echo "warning: $(HOST_DIR) is at $$head, the Rust code is pinned to $$rev: run 'make unpin-host' or check that revision out"
 	@echo "host: $(HOST_DIR)"; echo "node: $$(node --version)"
 
 # The language server relay of native-osscode-host (VS Code extensions' language
@@ -91,7 +93,10 @@ clean-data: ## Delete DATA_DIR (the development database, settings and extension
 	@echo "removing $(DATA_DIR)"
 	rm -rf "$(DATA_DIR)"
 
-pin-host: preflight ## Depend on native-osscode-host by git revision (CI, or a clone without the sibling checkout)
+host-rev: ## Print the native-osscode-host revision Codoxa is pinned to (nothing when unpinned)
+	@sed -nE 's#^native-osscode-core = .*rev = "([^"]*)".*#\1#p' $(NVZ_TOML)
+
+pin-host: ## Depend on native-osscode-host by git revision (CI, or a clone without the sibling checkout)
 	@test -z "$$(git -C $(HOST_DIR) status --porcelain)" || { echo "commit the host's changes first"; exit 1; }
 	@rev=$$(git -C $(HOST_DIR) rev-parse HEAD); \
 	git -C $(HOST_DIR) branch -r --contains $$rev | grep -q . || { echo "push $$rev (git -C $(HOST_DIR) push) first: the dependency would not resolve"; exit 1; }; \

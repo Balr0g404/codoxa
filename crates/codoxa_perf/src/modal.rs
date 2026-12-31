@@ -142,9 +142,13 @@ impl Render for PerfModal {
                         v_flex()
                             .gap_1()
                             .child(
-                                Label::new(if cfg!(target_os = "linux") { "Memory (proportional)" } else { "Memory (resident)" })
-                                    .size(LabelSize::Small)
-                                    .color(Color::Muted),
+                                Label::new(if cfg!(target_os = "linux") {
+                                    "Memory (proportional)"
+                                } else {
+                                    "Memory (resident)"
+                                })
+                                .size(LabelSize::Small)
+                                .color(Color::Muted),
                             )
                             .child(
                                 Label::new(format_memory(sample.memory_bytes))

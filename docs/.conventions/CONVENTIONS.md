@@ -372,9 +372,3 @@ Before finalizing documentation:
 ## Gold Standard Examples
 
 See `../.doc-examples/` for curated examples of well-documented features. Use these as templates when writing new documentation.
-
----
-
-## Reference
-
-For automation-specific rules (safety constraints, change classification, output formats), see `docs/AGENTS.md`.
