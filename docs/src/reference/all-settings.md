@@ -421,7 +421,7 @@ Note that a save will be triggered when an unsaved tab is closed, even if this i
 
 - Description: Whether or not to automatically check for updates.
 - Setting: `auto_update`
-- Default: `true`
+- Default: `false`
 
 **Options**
 
@@ -4640,8 +4640,8 @@ List of `integer` column numbers
 ```json [settings]
 {
   "telemetry": {
-    "diagnostics": true,
-    "metrics": true
+    "diagnostics": false,
+    "metrics": false
   }
 }
 ```

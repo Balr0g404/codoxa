@@ -2,13 +2,6 @@
 
 This document covers structural conventions for Codoxa documentation: what to document, how to organize it, and when to create new pages.
 
-For voice, tone, and writing style, see the [brand-writer/](./brand-writer/) directory, which contains:
-
-- `SKILL.md` — Core voice principles and workflow
-- `rubric.md` — 8-point scoring criteria for quality
-- `taboo-phrases.md` — Patterns and phrases to avoid
-- `voice-examples.md` — Before/after transformation examples
-
 ---
 
 ## What Needs Documentation
@@ -365,16 +358,9 @@ Before finalizing documentation:
 - [ ] Non-reference pages include at least 3 useful internal docs links
 - [ ] Main feature pages include a relevant `zed.dev` marketing link
 - [ ] Passes Prettier formatting check
-- [ ] Passes brand voice rubric (see `brand-writer/rubric.md`)
 
 ---
 
 ## Gold Standard Examples
 
 See `../.doc-examples/` for curated examples of well-documented features. Use these as templates when writing new documentation.
-
----
-
-## Reference
-
-For automation-specific rules (safety constraints, change classification, output formats), see `docs/AGENTS.md`.
