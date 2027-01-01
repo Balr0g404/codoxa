@@ -54,6 +54,8 @@ pub struct Inlay {
 pub enum InlayContent {
     Text(text::Rope),
     Color(Hsla),
+    /// A text that brings its own style: what an extension draws in a line.
+    Styled(text::Rope, HighlightStyle),
 }
 
 impl Inlay {
@@ -118,7 +120,7 @@ impl Inlay {
     pub fn text(&self) -> &Rope {
         static COLOR_TEXT: OnceLock<Rope> = OnceLock::new();
         match &self.content {
-            InlayContent::Text(text) => text,
+            InlayContent::Text(text) | InlayContent::Styled(text, _) => text,
             InlayContent::Color(_) => COLOR_TEXT.get_or_init(|| Rope::from("◼")),
         }
     }

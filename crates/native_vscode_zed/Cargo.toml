@@ -15,6 +15,7 @@ doctest = false
 [dependencies]
 anyhow.workspace = true
 async-trait.workspace = true
+base64.workspace = true
 clock.workspace = true
 collections.workspace = true
 command_palette_hooks.workspace = true
@@ -28,6 +29,7 @@ language.workspace = true
 log.workspace = true
 markdown.workspace = true
 menu.workspace = true
+multi_buffer.workspace = true
 lsp.workspace = true
 paths.workspace = true
 picker.workspace = true
@@ -51,16 +53,16 @@ zed_actions.workspace = true
 # sibling checkout (../native-osscode-host) and `make pin-host` goes back. The
 # host's crates need regex >= 1.12.4 and plist >= 1.10.1, which is why
 # Cargo.lock moves those two.
-native-osscode-api = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-core = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-lsp = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-manifest = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-registry = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-platform = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-theme = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-workspace = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-runtime = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
-native-osscode-vsix = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "3f1d083dcceefe2c44221f89858ab722d7ec8094" }
+native-osscode-api = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-core = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-lsp = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-manifest = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-registry = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-platform = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-theme = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-workspace = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-runtime = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
+native-osscode-vsix = { git = "https://github.com/Balr0g404/native-osscode-host", rev = "729278101fd132f4e8e8fda794c547736ad8e395" }
 
 [dev-dependencies]
 editor = { workspace = true, features = ["test-support"] }

@@ -26,6 +26,10 @@ trademark) or with Microsoft ("Visual Studio Code" and "VS Code" are theirs).
   ESLint...), served to every language over LSP.
 - The questions extensions ask: messages with buttons, input boxes, quick picks,
   file dialogs, the clipboard, links.
+- What extensions draw over the text: colors, text before and after a range,
+  icons in the gutter. Borders, scroll bar marks and hover messages are not
+  drawn.
+- The active editor and its cursors: extensions read them and move them.
 
 Extensions that need a webview, a tree view or a debugger do not work. The
 library's README says what the host itself supports.
@@ -40,6 +44,8 @@ Codoxa's own code is mostly one crate,
 | `native_vscode_zed.rs` | Starting the host, implementing its `EditorHost` traits, commands in the palette |
 | `bridge.rs` | Serving extensions' language features to the editor as a language server |
 | `prompts.rs` | Answering the questions extensions ask |
+| `decorations.rs` | Drawing what extensions put over the text |
+| `editors.rs` | Telling extensions which editor is active and where its cursors are |
 | `themes.rs` | Turning extensions' themes into the editor's |
 | `format.rs` | Formatting with an extension's formatter |
 | `install_modal.rs`, `registry_http.rs` | Finding and downloading extensions from Open VSX |

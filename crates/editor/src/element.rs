@@ -2592,6 +2592,39 @@ impl EditorElement {
         })
     }
 
+    /// The icons extensions put in the gutter (`gutterIconPath`).
+    fn layout_extension_icons(
+        &self,
+        gutter: &Gutter<'_>,
+        icons: &HashMap<DisplayRow, gpui::ImageSource>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Vec<AnyElement> {
+        if self.split_side == Some(SplitSide::Left) {
+            return Vec::new();
+        }
+
+        let size = (gutter.line_height * 0.7).min(px(16.));
+        self.editor.update(cx, |_, cx| {
+            icons
+                .iter()
+                .filter_map(|(row, icon)| {
+                    gutter.layout_item_skipping_folds(
+                        *row,
+                        |_, _| {
+                            gpui::img(icon.clone())
+                                .size(size)
+                                .object_fit(gpui::ObjectFit::Contain)
+                                .into_any_element()
+                        },
+                        window,
+                        cx,
+                    )
+                })
+                .collect_vec()
+        })
+    }
+
     fn layout_gutter_hover_button(
         &self,
         gutter: &Gutter,
@@ -8733,6 +8766,12 @@ impl Element for EditorElement {
                             &snapshot.display_snapshot,
                             cx,
                         );
+                    self.editor.read(cx).add_extension_line_backgrounds(
+                        &mut highlighted_rows,
+                        &(start_anchor..end_anchor),
+                        start_row..end_row,
+                        &snapshot.display_snapshot,
+                    );
 
                     let mut highlighted_ranges = self
                         .editor_with_selections(cx)
@@ -9672,11 +9711,27 @@ impl Element for EditorElement {
                         rows
                     });
 
-                    let bookmarks = if show_bookmarks {
+                    let mut bookmarks = if show_bookmarks {
                         self.layout_bookmarks(&gutter, &bookmark_rows, window, cx)
                     } else {
                         Vec::new()
                     };
+                    let mut extension_icons = self.editor.read(cx).extension_gutter_icons(
+                        &(start_anchor..end_anchor),
+                        start_row..end_row,
+                        &snapshot.display_snapshot,
+                    );
+                    extension_icons.retain(|row, _| {
+                        !run_indicator_rows.contains(row)
+                            && !breakpoint_rows.contains_key(row)
+                            && !(show_bookmarks && bookmark_rows.contains(row))
+                    });
+                    bookmarks.extend(self.layout_extension_icons(
+                        &gutter,
+                        &extension_icons,
+                        window,
+                        cx,
+                    ));
 
                     let show_breakpoints = snapshot
                         .show_breakpoints
