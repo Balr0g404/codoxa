@@ -16,7 +16,7 @@ use gpui::{
     ParentElement, PathPromptOptions, PromptButton, PromptLevel, Render, SharedString, Styled,
     Task, WeakEntity, Window,
 };
-use language::{Bias, PointUtf16, Unclipped};
+use language::Bias;
 use native_osscode_api::workspace::Uri;
 use native_osscode_api::{Answer, Ask, MessageSeverity, QuickPickItem};
 use picker::{Picker, PickerDelegate};
@@ -205,6 +205,17 @@ fn answer(cx: &mut App, ask: Ask, reply: Reply) {
                 .detach();
             });
         }
+        Ask::Select { uri, selections } => {
+            with_workspace(cx, reply, move |workspace, window, cx, reply| {
+                reply(Answer::Done(crate::editors::select(
+                    workspace,
+                    &uri,
+                    &selections,
+                    window,
+                    cx,
+                )));
+            });
+        }
         Ask::SaveDocumentAs { uri } => {
             if uri.scheme() != "file" {
                 return reply(Answer::Uris(Vec::new()));
@@ -307,16 +318,9 @@ fn select(
 ) {
     editor.update(cx, |editor, cx| {
         let snapshot = editor.buffer().read(cx).snapshot(cx);
-        let point = |position: &native_osscode_workspace::Position, bias: Bias| {
-            let clipped = snapshot.clip_point_utf16(
-                Unclipped(PointUtf16::new(position.line, position.character)),
-                bias,
-            );
-            snapshot.point_utf16_to_point(clipped)
-        };
         let (a, b) = (
-            point(&selection.start, Bias::Left),
-            point(&selection.end, Bias::Right),
+            crate::editors::point(&snapshot, &selection.start, Bias::Left),
+            crate::editors::point(&snapshot, &selection.end, Bias::Right),
         );
         let (start, end) = if a <= b { (a, b) } else { (b, a) };
         editor.go_to_singleton_buffer_range(start..end, window, cx);

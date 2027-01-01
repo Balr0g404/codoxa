@@ -509,6 +509,8 @@ pub enum InlayId {
     Hint(usize),
     Color(usize),
     ReplResult(usize),
+    /// What a VS Code extension draws in a line.
+    ExtensionDecoration(usize),
 }
 
 impl InlayId {
@@ -519,6 +521,7 @@ impl InlayId {
             Self::Hint(id) => *id,
             Self::Color(id) => *id,
             Self::ReplResult(id) => *id,
+            Self::ExtensionDecoration(id) => *id,
         }
     }
 }

@@ -69,6 +69,7 @@ mod config;
 mod cursor_animation;
 mod diagnostics;
 mod edit_prediction;
+mod extension_decorations;
 mod input;
 mod markdown_actions;
 mod navigation;
@@ -110,6 +111,7 @@ pub use element::{
     CursorLayout, EditorElement, HighlightedRange, HighlightedRangeLine, PointForPosition,
     file_status_label_color, render_breadcrumb_text,
 };
+pub use extension_decorations::{ExtensionDecorationText, ExtensionDecorations};
 pub use git::blame::{BlameRenderer, GitBlame};
 pub use git::{
     DefaultDiffHunkRenderer, DiffHunkRenderer, HiddenDiffHunkRenderer,
@@ -1039,6 +1041,7 @@ pub struct Editor {
     buffers_with_disabled_indent_guides: HashSet<BufferId>,
     highlight_order: usize,
     highlighted_rows: TypeIdHashMap<Vec<RowHighlight>>,
+    extension_decorations: extension_decorations::ExtensionDecorationState,
     background_highlights: HashMap<HighlightKey, BackgroundHighlight>,
     navigation_overlays: HashMap<NavigationOverlayKey, Arc<[NavigationTargetOverlay]>>,
     gutter_highlights: TypeIdHashMap<GutterHighlight>,
@@ -2414,6 +2417,7 @@ impl Editor {
             buffers_with_disabled_indent_guides: HashSet::default(),
             highlight_order: 0,
             highlighted_rows: Default::default(),
+            extension_decorations: Default::default(),
             background_highlights: HashMap::default(),
             navigation_overlays: HashMap::default(),
             gutter_highlights: Default::default(),

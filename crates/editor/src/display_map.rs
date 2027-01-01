@@ -173,6 +173,7 @@ pub enum HighlightKey {
     DocumentHighlightWrite,
     EditPredictionHighlight,
     Editor,
+    ExtensionDecoration(usize),
     HighlightOnYank,
     HighlightsTreeView(usize),
     HoverState,

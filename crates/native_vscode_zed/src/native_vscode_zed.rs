@@ -29,12 +29,14 @@ use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow};
 use command_palette_hooks::{ExtensionCommand, GlobalExtensionCommands};
+use editor::Editor;
 use futures::StreamExt as _;
 use futures::lock::Mutex;
 use gpui::{
     Action, App, AppContext as _, AsyncApp, Context, ElementId, Entity, Global, SharedString, Task,
     WeakEntity, Window, actions,
 };
+use native_osscode_api::decoration::{Decoration, DecorationHost, DecorationStyle};
 use native_osscode_api::workspace::language::Diagnostic;
 use native_osscode_api::workspace::{Uri, WorkspaceEdit};
 use native_osscode_api::{
@@ -80,6 +82,8 @@ actions!(
 );
 
 mod bridge;
+mod decorations;
+mod editors;
 mod extensions_page;
 mod format;
 mod manage;
@@ -117,6 +121,18 @@ struct Running {
     _tasks: Vec<Task<()>>,
     /// Where its language features are served to the language servers.
     hub: Arc<Hub>,
+}
+
+impl Running {
+    /// Names this run of the extension: what an older one drew goes without
+    /// taking what a newer one draws.
+    fn owner(&self) -> String {
+        decoration_owner(&self.id, self.generation)
+    }
+}
+
+fn decoration_owner(id: &str, generation: usize) -> String {
+    format!("{id}#{generation}")
 }
 
 impl Drop for Running {
@@ -318,8 +334,10 @@ fn runtimes_dir() -> Option<PathBuf> {
 
 pub fn init(languages: Arc<language::LanguageRegistry>, cx: &mut App) {
     cx.set_global(GlobalLanguages(languages.clone()));
+    decorations::init(cx);
     let extensions = start_extensions(cx);
     let hub = extensions.read(cx).hub.clone();
+    observe_editors(hub.clone(), cx);
     cx.set_global(GlobalVsCodeExtensions(extensions));
     start_language_server(languages, hub, cx);
     cx.observe_new(|workspace: &mut Workspace, _window, _cx| {
@@ -345,6 +363,29 @@ pub fn init(languages: Arc<language::LanguageRegistry>, cx: &mut App) {
                 ),
             }
         });
+    })
+    .detach();
+}
+
+/// Extensions hear of the editors, and draw in them.
+fn observe_editors(hub: Arc<Hub>, cx: &mut App) {
+    cx.observe_new({
+        let hub = hub.clone();
+        move |_: &mut Workspace, window, cx| {
+            if let Some(window) = window {
+                editors::observe(hub.clone(), window, cx);
+            }
+        }
+    })
+    .detach();
+    cx.observe_new(move |_: &mut Editor, window, cx| {
+        let Some(window) = window else {
+            return;
+        };
+        editors::observe_editor(hub.clone(), window, cx);
+        // Once it is built: it cannot be read from here.
+        let editor = cx.entity();
+        cx.defer(move |cx| decorations::add_editor(&editor, cx));
     })
     .detach();
 }
@@ -651,6 +692,17 @@ impl VsCodeExtensions {
         Ok(changed)
     }
 
+    /// Drops the running extensions that `gone` names, and what they drew.
+    fn forget(&mut self, gone: impl Fn(&Running) -> bool, cx: &mut Context<Self>) {
+        self.running.retain(|running| {
+            if gone(running) {
+                decorations::remove_extension(&running.owner(), cx);
+                return false;
+            }
+            true
+        });
+    }
+
     /// Stops `key`: its runtime is shut down (not just forgotten: a running
     /// command holds the host) and its themes removed.
     fn stop(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -659,6 +711,7 @@ impl VsCodeExtensions {
             .partition(|running| running.id.to_lowercase() == key);
         self.running = running;
         for stopped in stopped {
+            decorations::remove_extension(&stopped.owner(), cx);
             let host = stopped.host.clone();
             drop(stopped);
             cx.background_spawn(async move {
@@ -812,7 +865,7 @@ impl VsCodeExtensions {
         // Installing is asking for it: a disabled extension comes back enabled.
         self.update_disabled(|disabled| disabled.remove(&manifest.id().key()))
             .log_err();
-        self.running.retain(|running| running.id != id);
+        self.forget(|running| running.id == id, cx);
         remove_other_versions(location, manifest);
         if self.register_themes(location, manifest, cx) {
             theme_settings::reload_theme(cx);
@@ -853,7 +906,7 @@ impl VsCodeExtensions {
     fn reload(&mut self, cx: &mut Context<Self>) {
         // Dropping a `Running` stops its tasks and drops its host, which
         // stops the runtime.
-        self.running.clear();
+        self.forget(|_| true, cx);
         for names in std::mem::take(&mut self.themes).into_values() {
             themes::unregister(&names, cx);
         }
@@ -930,6 +983,8 @@ impl VsCodeExtensions {
         let activation = Arc::new(Mutex::new(()));
         self.generation += 1;
         let generation = self.generation;
+
+        decorations::add_extension(&decoration_owner(&id, generation), &manifest, cx);
 
         // `*` and `onStartupFinished` extensions start with the editor.
         let startup = cx.spawn({
@@ -1032,6 +1087,7 @@ async fn drain(
     let editor = ZedEditor {
         cx: cx.clone(),
         extension: id.clone(),
+        owner: decoration_owner(&id, generation),
         next_toast: Cell::new(0),
         registered: RefCell::new(Vec::new()),
         hub,
@@ -1057,10 +1113,8 @@ async fn drain(
     }
     log::info!("VS Code extension {id} stopped");
     extensions
-        .update(&mut cx.clone(), |extensions, _| {
-            extensions
-                .running
-                .retain(|running| running.generation != generation);
+        .update(&mut cx.clone(), |extensions, cx| {
+            extensions.forget(|running| running.generation == generation, cx);
         })
         .ok();
 }
@@ -1070,6 +1124,8 @@ async fn drain(
 struct ZedEditor {
     cx: AsyncApp,
     extension: String,
+    /// What its decorations are kept under.
+    owner: String,
     next_toast: Cell<usize>,
     /// Commands the extension registered with `commands.registerCommand`.
     registered: RefCell<Vec<String>>,
@@ -1114,6 +1170,10 @@ impl EditorHost for ZedEditor {
         self
     }
 
+    fn decorations(&self) -> &dyn DecorationHost {
+        self
+    }
+
     fn workspace(&self) -> &dyn WorkspaceHost {
         self
     }
@@ -1128,6 +1188,23 @@ impl EditorHost for ZedEditor {
 
     fn languages(&self) -> &dyn LanguageHost {
         self
+    }
+}
+
+impl DecorationHost for ZedEditor {
+    fn create_decoration_type(&self, key: &str, style: &DecorationStyle) {
+        self.cx
+            .update(|cx| decorations::create_type(&self.owner, key, style, cx));
+    }
+
+    fn remove_decoration_type(&self, key: &str) {
+        self.cx
+            .update(|cx| decorations::remove_type(&self.owner, key, cx));
+    }
+
+    fn set_decorations(&self, key: &str, uri: &Uri, decorations: &[Decoration]) {
+        self.cx
+            .update(|cx| decorations::set(&self.owner, key, uri, decorations, cx));
     }
 }
 
@@ -2442,6 +2519,186 @@ mod tests {
                 // The tab being clicked is the one shown: its actions are there.
                 assert!(actions.iter().all(|(label, _)| !label.is_empty()));
             })
+        });
+    }
+
+    /// The host's fixture `name`, running, with `/w/a.txt` open in an editor
+    /// and in a language server session, as the relay opens it.
+    #[cfg(unix)]
+    async fn with_document<'a>(
+        name: &str,
+        text: &str,
+        cx: &'a mut TestAppContext,
+    ) -> (
+        Entity<VsCodeExtensions>,
+        Arc<ExtensionHost>,
+        Entity<Editor>,
+        std::os::unix::net::UnixStream,
+        &'a mut VisualTestContext,
+    ) {
+        let (app_state, extensions) = install_and_init(cx);
+        let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../../native-osscode-host/fixtures")
+            .join(name);
+        let (host, hub) = extensions.update(cx, |extensions, cx| {
+            extensions.start(&fixture, cx).unwrap();
+            let host = extensions.running.last().unwrap().host.clone();
+            (host, extensions.hub.clone())
+        });
+        app_state
+            .fs
+            .as_fake()
+            .insert_tree("/w", serde_json::json!({ "a.txt": text }))
+            .await;
+        let project = Project::test(app_state.fs.clone(), ["/w".as_ref()], cx).await;
+        let (multi, cx) =
+            cx.add_window_view(|window, cx| MultiWorkspace::test_new(project, window, cx));
+        let opened = multi.update_in(cx, |multi, window, cx| {
+            window.activate_window();
+            multi.workspace().clone().update(cx, |workspace, cx| {
+                workspace.open_abs_path("/w/a.txt".into(), Default::default(), window, cx)
+            })
+        });
+        let editor = opened.await.unwrap().downcast::<Editor>().unwrap();
+        cx.run_until_parked();
+
+        let (mut client, server) = std::os::unix::net::UnixStream::pair().unwrap();
+        std::thread::spawn(move || {
+            let reader = std::io::BufReader::new(server.try_clone().unwrap());
+            hub.serve(reader, Box::new(server)).ok();
+        });
+        for message in [
+            serde_json::json!({
+                "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": { "capabilities": {} }
+            }),
+            serde_json::json!({
+                "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": {
+                    "uri": "file:///w/a.txt", "languageId": "plaintext", "version": 1, "text": text
+                } }
+            }),
+        ] {
+            native_osscode_lsp::write_message(&mut client, &message).unwrap();
+        }
+        // Its commands exist once it is activated.
+        wait_for(cx, |_| host.is_activated());
+        (extensions, host, editor, client, cx)
+    }
+
+    /// The running extension's answer to `command`.
+    fn ask(
+        host: &Arc<ExtensionHost>,
+        command: &str,
+        arguments: Vec<serde_json::Value>,
+        cx: &mut VisualTestContext,
+    ) -> serde_json::Value {
+        let answer = std::rc::Rc::new(RefCell::new(None));
+        let (host, command, slot) = (host.clone(), command.to_string(), answer.clone());
+        cx.spawn(async move |_| {
+            let result = host.execute_command_returning(&command, arguments).await;
+            *slot.borrow_mut() = Some(result.unwrap().unwrap_or_default());
+        })
+        .detach();
+        wait_for(cx, |_| answer.borrow().is_some());
+        answer.take().unwrap()
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    async fn what_an_extension_draws_follows_the_text_and_goes_with_it(cx: &mut TestAppContext) {
+        let (extensions, _host, editor, _client, cx) =
+            with_document("decorations", "one\nTODO two\n", cx).await;
+        let drawn = |cx: &mut VisualTestContext| {
+            editor.update(cx, |editor, _| {
+                (1..3)
+                    .filter_map(|id| editor.extension_decorations(id).cloned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        let text = |cx: &mut VisualTestContext| {
+            editor.update_in(cx, |editor, window, cx| {
+                editor.snapshot(window, cx).display_snapshot.text()
+            })
+        };
+        wait_for(cx, |cx| drawn(cx).len() == 2);
+        let shown = drawn(cx);
+        let (todo, line) = (&shown[0], &shown[1]);
+        assert_eq!(todo.ranges.len(), 1);
+        assert_eq!(todo.style.font_weight, Some(gpui::FontWeight(700.)));
+        assert!(todo.style.underline.is_some_and(|line| !line.wavy));
+        cx.update(|_, cx| {
+            use theme::ActiveTheme as _;
+            assert_eq!(todo.style.color, Some(cx.theme().status().warning));
+        });
+        assert!(todo.style.background_color.is_some());
+        assert!(todo.gutter_icon.is_some());
+        assert_eq!(line.texts.len(), 1);
+        // Before the range and after the line; only the first line of a text.
+        assert!(text(cx).contains("> TODO twofirst\n"), "{}", text(cx));
+
+        // The text moves, and what is drawn with it.
+        editor.update_in(cx, |editor, window, cx| {
+            editor.move_to_beginning(&Default::default(), window, cx);
+            editor.insert("new\n", window, cx);
+        });
+        let moved = editor.update(cx, |editor, cx| {
+            let snapshot = editor.buffer().read(cx).snapshot(cx);
+            let range = editor.extension_decorations(1).unwrap().ranges[0].clone();
+            snapshot.text_for_range(range).collect::<String>()
+        });
+        assert_eq!(moved, "TODO");
+
+        // Nothing stays once the extension stopped.
+        extensions.update(cx, |extensions, cx| {
+            extensions.stop("native-osscode-host.decorations", cx)
+        });
+        cx.run_until_parked();
+        assert!(drawn(cx).is_empty());
+        assert_eq!(text(cx), "new\none\nTODO two\n");
+    }
+
+    #[cfg(unix)]
+    #[gpui::test]
+    async fn an_extension_knows_where_the_cursor_is_and_moves_it(cx: &mut TestAppContext) {
+        use language::Point;
+        let (_extensions, host, editor, _client, cx) =
+            with_document("selection", "one\nété two\n", cx).await;
+        // The editor was shown before the session opened its document.
+        wait_for(cx, |cx| {
+            editor.update_in(cx, |editor, window, cx| {
+                editor.change_selections(Default::default(), window, cx, |change| {
+                    change.select_ranges([Point::new(1, 5)..Point::new(1, 0)])
+                })
+            });
+            cx.run_until_parked();
+            let hub_has_it = cx.update(|_, cx| {
+                let hub = cx.global::<GlobalVsCodeExtensions>().0.read(cx).hub.clone();
+                hub.is_open(&Uri::file("/w/a.txt", false))
+            });
+            hub_has_it
+        });
+        let mut report = serde_json::Value::Null;
+        wait_for(cx, |cx| {
+            report = ask(&host, "selection.report", Vec::new(), cx);
+            report["main"] == serde_json::json!([1, 3, 1, 0])
+        });
+        // `été` is three characters for VS Code, five bytes for the editor.
+        assert_eq!(report["text"], "été");
+        assert_eq!(report["reversed"], true);
+
+        let wanted = serde_json::json!([[1, 4, 1, 7], [0, 0, 0, 0]]);
+        ask(&host, "selection.select", vec![wanted.clone()], cx);
+        let selected = |cx: &mut VisualTestContext| {
+            editor.update(cx, |editor, cx| {
+                let display = editor.display_snapshot(cx);
+                let main = editor.selections.newest::<Point>(&display).range();
+                (editor.selections.all::<Point>(&display).len(), main)
+            })
+        };
+        wait_for(cx, |cx| {
+            selected(cx) == (2, Point::new(1, 6)..Point::new(1, 9))
+        });
+        wait_for(cx, |cx| {
+            ask(&host, "selection.report", Vec::new(), cx)["selections"] == wanted
         });
     }
 }
